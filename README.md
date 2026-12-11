@@ -279,3 +279,25 @@ pip install opencv-python mediapipe faster-whisper
 - split-screen automático para podcast
 - ajuste de bordas por silêncio/VAD
 - presets de estilo de legenda e templates de config.yaml completo
+
+## 12) Rodar com o front-end local
+
+Servidor local (somente localhost, sem dependências extras):
+
+```powershell
+python server.py
+```
+
+Depois abra: `http://127.0.0.1:8000`
+
+Endpoints:
+- `GET /` — serve `frontend/index.html` (se existir) ou status JSON
+- `GET /api/check` — verifica ffmpeg/ffprobe/yt-dlp
+- `GET /api/bgm` — lista músicas em `assets/musicas/`
+- `POST /api/parse` — dry-run do parsing (não baixa/não renderiza)
+- `POST /api/run` — inicia job de render (retorna `job_id`)
+- `GET /api/jobs/{job_id}` — status do job
+- `GET /api/jobs/{job_id}/files` — arquivos gerados do job
+- `GET /output/...` — serve arquivos de saída (mp4/png/json/txt/csv)
+- `POST /api/resume` — retoma por `manifest.json`
+- `POST /api/thumbs` — gera/regenera thumbnails por `manifest.json`
