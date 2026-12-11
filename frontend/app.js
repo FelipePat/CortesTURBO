@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const BASE = ''; // mesma origem (servido por server.py)
+  const BASE = window.location.origin; // mesma origem (servido por server.py)
   const CONNECTION_ERROR = 'Backend local não está rodando. Rode `python server.py` na pasta do projeto.';
   const $ = (id) => document.getElementById(id);
   let jobId = null;
