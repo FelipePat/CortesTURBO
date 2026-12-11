@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="CortesTURBO — painel local para transformar vídeos do YouTube em cortes e Shorts.">
+  <title>CORTES TURBO v0.1</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="topline"><span>FERRAMENTA LOCAL / SEM API PAGA</span><span>EST. 2026</span></div>
+    <div class="heading"><div><h1 aria-label="CORTES TURBO v0.1">CORTES<span class="turbo">TURBO</span><small>v0.1</small></h1><p>Vídeo longo entra. Cortes prontos saem.</p></div><span class="local-tag">[ MODO LOCAL ]</span></div>
+    <div class="dependencies"><div class="dep-list"><span class="dep-label">DEPENDÊNCIAS</span><span>ffmpeg <b id="ffmpeg" class="dep unknown">—</b></span><span>ffprobe <b id="ffprobe" class="dep unknown">—</b></span><span>yt-dlp <b id="ytdlp" class="dep unknown">—</b></span></div><button id="check" class="small-button" type="button">Verificar conexão</button></div>
+  </header>
+  <main>
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+    <form id="cut-form">
+      <section class="panel" aria-labelledby="new-title">
+        <div class="panel-title"><h2 id="new-title"><span>01</span> NOVO CORTE</h2><span>YOUTUBE → CORTES + SHORTS</span></div>
+        <div class="panel-body">
+          <label for="url">URL do YouTube <span class="required">*</span></label>
+          <input id="url" name="url" type="url" placeholder="https://www.youtube.com/watch?v=..." required autocomplete="off">
+          <div class="label-row"><label for="gemini">Resposta do Gemini <span class="required">*</span></label><span>COLE O TEXTO COMPLETO</span></div>
+          <textarea id="gemini" name="gemini_text" rows="7" placeholder="Cole aqui a resposta do Ask Gemini com os melhores momentos, títulos e timestamps do vídeo..." required></textarea>
+          <p class="hint">O Gemini fica por sua conta. Aqui, é só colar a resposta.</p>
+        </div>
+      </section>
+      <section class="panel options" aria-labelledby="options-title">
+        <div class="panel-title"><h2 id="options-title"><span>02</span> OPÇÕES</h2><span>O ESSENCIAL. SEM COMPLICAÇÃO.</span></div>
+        <div class="panel-body">
+          <div class="options-grid">
+            <fieldset class="format"><legend>Gerar</legend><div class="radio-group"><label><input type="radio" name="only" value="all" checked> Todos</label><label><input type="radio" name="only" value="long"> Só longos</label><label><input type="radio" name="only" value="shorts"> Só shorts</label></div></fieldset>
+            <div><label for="mode">Modo de corte</label><select id="mode"><option value="accurate">accurate — mais preciso</option><option value="fast">fast — mais rápido</option></select></div>
+            <div><label for="margin-before">Margem antes <span class="unit">(s)</span></label><input id="margin-before" type="number" min="0" step="0.1" value="1.5" required></div>
+            <div><label for="margin-after">Margem depois <span class="unit">(s)</span></label><input id="margin-after" type="number" min="0" step="0.1" value="2.5" required></div>
+            <div><label for="crop">Crop do Short</label><select id="crop"><option value="center">center — centro</option><option value="left">left — esquerda</option><option value="right">right — direita</option><option value="custom">custom — personalizado</option><option value="smart">smart — inteligente</option></select></div>
+            <div><label for="crop-x">Posição X <span class="unit">(custom)</span></label><input id="crop-x" type="number" min="0" step="1" value="0" disabled></div>
+          </div>
+          <div class="options-divider"></div>
+          <div class="options-grid extras">
+            <div><label for="bgm">Música de fundo (BGM)</label><select id="bgm"><option value="off">Desligado</option><option value="random">random — aleatória</option><option value="file">Nome do arquivo</option></select></div>
+            <div><label for="bgm-file">Arquivo em assets/musicas/</label><input id="bgm-file" type="text" placeholder="musica.mp3" disabled></div>
+            <label class="check-control"><input id="smart-crop" type="checkbox"> Smart crop</label>
+            <label class="check-control"><input id="subs" type="checkbox"> Legendas karaokê</label>
+            <div><label for="subs-model">Modelo de legenda</label><select id="subs-model" disabled><option value="auto">auto — automático</option><option value="small">small</option><option value="medium">medium</option></select></div>
+            <p class="hint model-hint">Processamento no seu PC.<br>Nenhuma chave de API.</p>
+          </div>
+        </div>
+        <div class="actions"><span id="form-state">[ PRONTO PARA COMEÇAR ]</span><div><button type="submit" id="parse" class="secondary">Validar cortes</button><button type="button" id="run" class="primary">Processar cortes <span aria-hidden="true">→</span></button></div></div>
+      </section>
+    </form>
+    <section class="panel" aria-labelledby="queue-title">
+      <div class="panel-title"><h2 id="queue-title"><span>03</span> FILA / PROGRESSO</h2><span id="clip-count">0 CORTES</span></div>
+      <div class="progress-area" id="progress-area" hidden><div class="progress-label"><span id="job-status">Aguardando</span><span id="progress-text">0 / 0</span></div><progress id="progress" value="0" max="1" aria-label="Progresso dos cortes"></progress></div>
+      <div class="table-wrap"><table><thead><tr><th scope="col">Título</th><th scope="col">Início → fim</th><th scope="col">Duração</th><th scope="col">Tipo</th><th scope="col">Status</th></tr></thead><tbody id="clips"></tbody></table></div>
+      <div class="empty" id="queue-empty"><span class="empty-symbol" aria-hidden="true">[ ... ]</span><strong>A fila ainda está vazia.</strong><p>Cole a URL e o texto do Gemini. Depois, valide os cortes.</p></div>
+      <div class="panel-foot"><span>ATUALIZAÇÃO A CADA 3 SEGUNDOS</span><div><button id="resume" class="small-button" type="button" disabled>Retomar job</button><button id="thumbs" class="small-button" type="button" disabled>Regerar thumbnails</button></div></div>
+    </section>
+    <section class="panel" aria-labelledby="results-title">
+      <div class="panel-title"><h2 id="results-title"><span>04</span> RESULTADO</h2><span id="file-count">0 ARQUIVOS</span></div>
+      <div class="empty" id="results-empty"><span class="empty-symbol" aria-hidden="true">[ &gt;_ ]</span><strong>Seus cortes vão aparecer aqui.</strong><p>Assista, baixe o MP4 e copie o prompt da thumbnail.</p></div>
+      <div id="results" class="results"></div>
+    </section>
+    <section class="panel batch" aria-labelledby="batch-title">
+      <div class="panel-title"><h2 id="batch-title"><span>05</span> LOTE</h2><span>OPCIONAL</span></div>
+      <div class="panel-body"><div class="label-row"><label for="batch">queue.json</label><span class="soon">EM BREVE</span></div><textarea id="batch" rows="2" placeholder="Cole o conteúdo do queue.json..." disabled></textarea><div class="batch-actions"><label class="file-label">Escolher arquivo <input type="file" accept=".json,application/json" disabled aria-label="Escolher queue.json"></label><button type="button" disabled>Rodar fila — em breve</button></div><p class="hint">O processamento em lote aguarda um endpoint no servidor local.</p></div>
+    </section>
+  </main>
+  <footer><span>CORTES TURBO v0.1 <span class="footer-dot">/</span> FEITO PARA RODAR NO SEU PC.</span><span>127.0.0.1:8000</span></footer>
+</div>
+</body>
+</html>
