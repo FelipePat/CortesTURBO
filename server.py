@@ -67,19 +67,18 @@ def _read_json_body(handler: BaseHTTPRequestHandler) -> dict:
 
 
 def _is_youtube_url(url: str) -> bool:
-    u = (url or "").strip().lower()
-    return (
-        u.startswith("https://www.youtube.com/watch")
-        or u.startswith("http://www.youtube.com/watch")
-        or u.startswith("https://youtube.com/watch")
-        or u.startswith("http://youtube.com/watch")
-        or u.startswith("https://youtu.be/")
-        or u.startswith("http://youtu.be/")
-        or u.startswith("https://www.youtube.com/shorts/")
-        or u.startswith("http://www.youtube.com/shorts/")
-        or u.startswith("https://youtube.com/shorts/")
-        or u.startswith("http://youtube.com/shorts/")
-    )
+    u = (url or "").strip()
+    try:
+        p = urlparse(u)
+    except Exception:
+        return False
+    host = (p.netloc or "").lower()
+    path = (p.path or "").lower()
+    if host not in {"www.youtube.com", "youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"}:
+        return False
+    if host == "youtu.be":
+        return len(path.strip("/")) > 0
+    return path.startswith("/watch") or path.startswith("/shorts/") or path.startswith("/live/") or path.startswith("/embed/") or path.startswith("/v/")
 
 
 def _safe_float(value, default: float, min_v: float, max_v: float, name: str) -> float:
@@ -401,15 +400,16 @@ class Handler(BaseHTTPRequestHandler):
                     return _error(self, 404, "Job não encontrado.")
                 manifest = str(job.get("manifest") or "")
             if not manifest:
-                return _json_response(self, 200, {"files": []})
+                return _json_response(self, 200, [])
             mp = Path(manifest)
             if not mp.exists():
-                return _json_response(self, 200, {"files": []})
+                return _json_response(self, 200, [])
             try:
                 files = _files_for_manifest(mp)
             except Exception:
                 files = []
-            return _json_response(self, 200, {"files": files})
+            # Frontend expects a plain array; keep compatibility by returning array.
+            return _json_response(self, 200, files)
 
         if path == "/":
             index = FRONTEND_DIR / "index.html"
