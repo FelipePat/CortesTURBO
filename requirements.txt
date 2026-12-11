@@ -1,0 +1,4 @@
+# Dependências Python opcionais.
+# O projeto usa principalmente stdlib; yt-dlp pode ser instalado via pip
+# para ficar disponível como binário no venv.
+yt-dlp>=2024.08.06

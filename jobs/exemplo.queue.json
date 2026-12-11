@@ -1,0 +1,13 @@
+{
+  "jobs": [
+    {
+      "url": "https://www.youtube.com/watch?v=VIDEO_ID",
+      "gemini": "jobs/resposta_gemini.exemplo.txt",
+      "only": "all",
+      "margin_before": 1.5,
+      "margin_after": 2.5,
+      "mode": "accurate",
+      "short_crop": "center"
+    }
+  ]
+}
