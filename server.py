@@ -393,7 +393,39 @@ class Handler(BaseHTTPRequestHandler):
                 job = _jobs.get(job_id)
                 if not job:
                     return _error(self, 404, "Job não encontrado.")
-                return _json_response(self, 200, _job_public(dict(job)))
+                payload = _job_public(dict(job))
+
+            # Enrich progress from manifest.json while job is running/completed.
+            manifest = str(payload.get("manifest") or "")
+            mp = Path(manifest) if manifest else None
+            if (not mp or not mp.exists()) and payload.get("status") == "running":
+                # best effort: pick most recently modified manifest in output/
+                try:
+                    candidates = sorted(OUTPUT_DIR.glob("*/manifest.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+                    if candidates:
+                        mp = candidates[0]
+                        payload["manifest"] = str(mp)
+                        with _job_lock:
+                            if job_id in _jobs:
+                                _jobs[job_id]["manifest"] = str(mp)
+                except Exception:
+                    mp = None
+            if mp and mp.exists():
+                try:
+                    data = json.loads(mp.read_text(encoding="utf-8"))
+                    clips = data.get("clips", {}) or {}
+                    if isinstance(clips, dict) and clips:
+                        total = len(clips)
+                        done = sum(1 for c in clips.values() if isinstance(c, dict) and c.get("status") == "done")
+                        failed = sum(1 for c in clips.values() if isinstance(c, dict) and c.get("status") == "failed")
+                        running = sum(1 for c in clips.values() if isinstance(c, dict) and c.get("status") == "running")
+                        payload["total"] = total
+                        payload["processed"] = done
+                        payload["failed"] = failed
+                        payload["running"] = running
+                except Exception:
+                    pass
+            return _json_response(self, 200, payload)
 
         m = re.fullmatch(r"/api/jobs/([a-f0-9]{6,32})/files", path)
         if m:

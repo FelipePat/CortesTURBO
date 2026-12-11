@@ -138,9 +138,17 @@
     try {
       const data = await api('/api/jobs/' + encodeURIComponent(jobId));
       if (Array.isArray(data.clips)) renderClips(data.clips);
-      const total = Number(data.total) || 0; const processed = Number(data.processed) || 0; const failed = Number(data.failed) || 0;
-      $('progress-area').hidden = false; $('progress').max = total || 1; $('progress').value = processed + failed;
-      $('progress-text').textContent = processed + ' prontos / ' + total + ' · ' + failed + ' falhas';
+      const total = Number(data.total) || 0;
+      const processed = Number(data.processed) || 0;
+      const failed = Number(data.failed) || 0;
+      const running = Number(data.running) || 0;
+      $('progress-area').hidden = false;
+      $('progress').max = total || 1;
+      $('progress').value = processed + failed + (running ? 0.5 : 0);
+      const parts = [processed + ' prontos / ' + total];
+      if (running) parts.push(running + ' em processamento');
+      parts.push(failed + ' falhas');
+      $('progress-text').textContent = parts.join(' — ');
       $('job-status').textContent = 'Job: ' + (data.status || 'pending');
       const finished = ['done', 'completed', 'failed'].includes(data.status) || (total > 0 && processed + failed >= total);
       activeJob = !finished; lock(busy);
