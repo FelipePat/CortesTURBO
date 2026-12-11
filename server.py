@@ -434,6 +434,18 @@ class Handler(BaseHTTPRequestHandler):
                 return _error(self, 403, "Acesso negado.")
             return self._serve_file(fs_path)
 
+        # Serve static assets from frontend/ (e.g. /style.css, /app.js)
+        if path != "/":
+            name = path.lstrip("/")
+            if name and "/" not in name and not name.startswith("api"):
+                candidate = (FRONTEND_DIR / name).resolve()
+                try:
+                    candidate.relative_to(FRONTEND_DIR.resolve())
+                except Exception:
+                    candidate = None
+                if candidate and candidate.exists() and candidate.is_file():
+                    return self._serve_file(candidate)
+
         return _error(self, 404, "Rota não encontrada.")
 
     def do_POST(self) -> None:  # noqa: N802
