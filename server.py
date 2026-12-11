@@ -240,6 +240,8 @@ def _start_job(target, *args) -> str:
             result = target(*args)
             with _job_lock:
                 job = _jobs.get(job_id, {})
+                if job.get("status") == "cancelled":
+                    return
                 job.update({"status": "done"})
                 if isinstance(result, dict):
                     for k in ["manifest", "layout", "processed", "skipped", "failed", "total", "errors", "warnings"]:
@@ -252,6 +254,8 @@ def _start_job(target, *args) -> str:
                 msg = str(e)
             with _job_lock:
                 job = _jobs.get(job_id, {})
+                if job.get("status") == "cancelled":
+                    return
                 job.update({"status": "failed", "error": msg[:1000]})
                 _jobs[job_id] = job
 
@@ -543,6 +547,16 @@ class Handler(BaseHTTPRequestHandler):
                 return _error(self, 500, "Timeout ao gerar thumbnails (10 min).")
             out = ((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")).strip()
             return _json_response(self, 200, {"ok": proc.returncode == 0, "output": out[-8000:], "error": "" if proc.returncode == 0 else out[-2000:]})
+
+        if path == "/api/cancel":
+            with _job_lock:
+                running = [j for j in _jobs.values() if j.get("status") == "running"]
+                for j in running:
+                    j["status"] = "cancelled"
+                    j["error"] = "Cancelado pelo usuário."
+                if not running:
+                    return _json_response(self, 200, {"ok": True, "message": "Nenhum job em execução."})
+            return _json_response(self, 200, {"ok": True, "message": "Job cancelado. Você já pode iniciar outro."})
 
         return _error(self, 404, "Rota não encontrada.")
 

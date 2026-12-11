@@ -39,6 +39,8 @@
     $('run').disabled = value || activeJob;
     $('resume').disabled = value || activeJob || !manifest;
     $('thumbs').disabled = value || activeJob || !manifest;
+    const cancel = document.getElementById('cancel-job');
+    if (cancel) cancel.hidden = !activeJob;
     $('form-state').textContent = value ? '[ AGUARDE O SERVIDOR ]' : activeJob ? '[ PROCESSANDO NO SEU PC ]' : '[ PRONTO PARA COMEÇAR ]';
   }
   function payload() {
@@ -180,6 +182,19 @@
   }
   $('cut-form').addEventListener('submit', (event) => { event.preventDefault(); execute('parse'); });
   $('run').addEventListener('click', () => execute('run'));
+  const cancelBtn = document.getElementById('cancel-job');
+  if (cancelBtn) cancelBtn.addEventListener('click', async () => {
+    if (!confirm('Cancelar o job em execução?')) return;
+    try {
+      const data = await api('/api/cancel', {});
+      stopPolling();
+      activeJob = false;
+      lock(false);
+      notice((data && data.message) || 'Job cancelado.', 'success');
+    } catch (error) {
+      notice(error.message, 'error');
+    }
+  });
   $('check').addEventListener('click', check);
   $('crop').addEventListener('change', () => { $('crop-x').disabled = $('crop').value !== 'custom'; });
   $('bgm').addEventListener('change', () => { $('bgm-file').disabled = $('bgm').value !== 'file'; $('bgm-file').required = $('bgm').value === 'file'; });
