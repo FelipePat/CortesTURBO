@@ -32,8 +32,9 @@ def clip_metadata_dict(
     ffmpeg_cmd: list[str],
     output_file: str,
     thumbnail: dict[str, Any] | None = None,
+    shorts_v1: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    return {
+    data = {
         "video_url": url,
         "video_id": video_id,
         "source_title": source_title,
@@ -66,8 +67,10 @@ def clip_metadata_dict(
         "status": clip.status,
         "error": clip.error,
         "thumbnail": thumbnail or {},
+        "shorts_v1": shorts_v1 or {},
         "created_at": now_iso(),
     }
+    return data
 
 
 def write_clip_metadata(clip_dir: Path, meta: dict[str, Any]) -> None:

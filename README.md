@@ -1,11 +1,11 @@
-# CortesTURBO (v0)
+# CortesTURBO (v0.1)
 
 Automação local em **Python** para transformar um vídeo longo do YouTube em:
 - **Cortes longos (16:9)** com qualidade alta e proporção original preservada
 - **Shorts (9:16, 1080x1920)** com crop central/ajustável
 - **Thumbnail por corte** (frame-base PNG + `thumb_prompt.txt` pronto para colar no Gemini)
 
-A ideia do fluxo (v0):
+A ideia do fluxo:
 1. Você informa a **URL do YouTube**.
 2. Você cola a resposta do **Ask Gemini** (texto livre) com os melhores momentos.
 3. O sistema faz o parsing dos trechos, baixa a fonte (1x), corta/renderiza com FFmpeg e gera arquivos auxiliares (metadados, manifest, resumo, thumbnail e prompt).
@@ -242,15 +242,40 @@ Comportamento:
 
 ---
 
-## 10) Status da versão
+## 10) Novidades v0.1 (Shorts)
 
-**v0 (atual):**
-- CLI + parser resiliente + download yt-dlp + cortes FFmpeg
-- organização por vídeo/tipo + manifest/checkpoint
-- thumbnails locais + prompt automático para Gemini
+Recursos opcionais (desligados por padrão, 100% locais/gratuitos):
 
-**Próximas melhorias planejadas (v0.1+):**
-- enquadramento inteligente de Shorts (foco em rosto/falante com tracking)
-- detecção de silêncio para ajuste automático de bordas
-- presets de legenda/queima de texto
-- modo "preview" mais rápido e seletivo
+- **Smart crop (foco em rosto/falante)**: `--smart-crop` (ou `--short-crop smart`)
+  - detecta rostos por amostragem (MediaPipe ou OpenCV, se instalados), suaviza trajetória (EMA/deadzone) e aplica crop dinâmico 9:16.
+  - fallback automático para crop central se dependência/rosto não estiver disponível.
+- **BGM com auto-ducking**: `--bgm random` (ou nome do arquivo em `assets/musicas/`)
+  - faz loop/fade e abaixa música quando há voz (sidechaincompress).
+  - use `--bgm-dir` e `--bgm-volume-db` para ajustar.
+- **Legendas karaokê (palavra por palavra)**: `--subs --subs-model auto|small|medium`
+  - usa `faster-whisper` local (se instalado), gera `captions.ass` e queima no Short.
+  - fallback seguro: se falhar, mantém vídeo sem legenda.
+
+Exemplo completo (Shorts):
+```powershell
+python -m cortes run --url "URL" --gemini "jobs\meu_video.txt" --only-shorts --smart-crop --bgm random --subs --subs-model small
+```
+
+Dependências opcionais para v0.1:
+```powershell
+pip install opencv-python mediapipe faster-whisper
+```
+
+## 11) Status da versão
+
+**v0.1 (atual):**
+- tudo do v0
+- smart crop (MVP com fallback)
+- BGM local + auto-ducking
+- legendas karaokê ASS (faster-whisper local, opcional)
+
+**Próximas melhorias (v0.2+):**
+- active speaker mais robusto (lip-sync + diarização de falante)
+- split-screen automático para podcast
+- ajuste de bordas por silêncio/VAD
+- presets de estilo de legenda e templates de config.yaml completo

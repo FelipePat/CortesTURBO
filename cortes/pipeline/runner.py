@@ -9,6 +9,9 @@ from ..download.ytdlp import download_source, get_video_info
 from ..media.ffmpeg import build_cut_command, run_ffmpeg
 from ..media.probe import probe_media
 from ..media.thumbnails import prepare_thumbnail
+from ..media.bgm import pick_track
+from ..media.speaker_crop import plan_smart_crop
+from ..media.subtitles import generate_subtitles_for_clip
 from ..models import Clip, VideoJob
 from ..outputs.layout import VideoLayout, make_video_root
 from ..outputs.metadata import clip_metadata_dict, now_iso, write_clip_metadata, write_summary_csv
@@ -377,6 +380,29 @@ def run_job(
         manifest.set_clip_status(clip.id, status="running", title=clip.title, category=clip.category, started_at=now_iso(), output_path=str(out_file), error="")
 
         try:
+            crop_x_expr = None
+            crop_y_expr = None
+            bgm_path = None
+            ass_path = None
+            v1_meta: dict[str, Any] = {}
+
+            if clip.category == "short":
+                if config.smart_crop_enabled or config.short_crop == "smart":
+                    plan = plan_smart_crop(source_path, config, start_sec=padded_start, duration_sec=padded_dur)
+                    crop_x_expr = str(plan.get("x_expression")) if plan.get("x_expression") else None
+                    crop_y_expr = str(plan.get("y_expression")) if plan.get("y_expression") else None
+                    v1_meta["smart_crop"] = plan
+                    logger.info("Smart crop (%s): %s", plan.get("method"), plan.get("note"))
+
+                if config.bgm_enabled:
+                    bgm_path = pick_track(config, seed=f"{meta.get('video_id','')}-{clip.id}")
+                    if bgm_path:
+                        v1_meta["bgm"] = {"path": str(bgm_path), "mode": config.bgm_mode, "volume_db": config.bgm_volume_db}
+                        logger.info("BGM selecionada: %s", bgm_path.name)
+                    else:
+                        v1_meta["bgm"] = {"path": "", "note": "nenhuma música encontrada"}
+                        logger.warning("BGM habilitada, mas nenhuma música encontrada em %s", config.bgm_dir)
+
             cmd_spec = build_cut_command(
                 source=source_path,
                 output=tmp_file,
@@ -385,6 +411,10 @@ def run_job(
                 config=config,
                 kind="short" if clip.category == "short" else "long",
                 has_audio=bool(meta.get("has_audio", True)),
+                crop_x_expr=crop_x_expr,
+                crop_y_expr=crop_y_expr,
+                bgm_path=bgm_path,
+                subtitles_ass_path=None,
             )
             logger.debug("FFmpeg cmd: %s", " ".join(cmd_spec.cmd))
             res = run_ffmpeg(cmd_spec.cmd, timeout=3600)
@@ -392,6 +422,41 @@ def run_job(
                 raise RuntimeError(res.output or f"ffmpeg retornou código {res.returncode}")
             if not tmp_file.exists() or file_size(tmp_file) == 0:
                 raise RuntimeError("ffmpeg finalizou mas o arquivo de saída não foi criado corretamente")
+
+            # Subtitles (burn-in as second pass for perfect sync)
+            if clip.category == "short" and config.subs_enabled:
+                try:
+                    subs = generate_subtitles_for_clip(tmp_file, clip_dir, config)
+                    v1_meta["subtitles"] = subs
+                    ass_path = Path(subs["ass_path"]) if subs.get("ass_path") else None
+                    if ass_path and ass_path.exists() and ass_path.stat().st_size > 0 and int(subs.get("words_count", 0)) > 0:
+                        burned_tmp = clip_dir / "clip.subbed.tmp.mp4"
+                        vf_sub = f"subtitles='{__import__('cortes.media.subtitles', fromlist=['ffmpeg_escape_filter_path']).ffmpeg_escape_filter_path(ass_path)}'"
+                        sub_cmd = [
+                            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                            "-i", str(tmp_file),
+                            "-map", "0:v:0", "-map", "0:a:0?",
+                            "-vf", vf_sub,
+                            "-c:v", config.video_encoder, "-preset", config.video_preset, "-crf", str(config.video_crf),
+                            "-c:a", "copy",
+                            "-movflags", "+faststart",
+                            str(burned_tmp),
+                        ]
+                        logger.debug("FFmpeg subtitle burn cmd: %s", " ".join(sub_cmd))
+                        sub_res = run_ffmpeg(sub_cmd, timeout=3600)
+                        if sub_res.ok and burned_tmp.exists() and file_size(burned_tmp) > 0:
+                            tmp_file.unlink(missing_ok=True)
+                            burned_tmp.replace(tmp_file)
+                        else:
+                            logger.warning("Falha ao queimar legendas em %s: %s", clip.id, sub_res.output)
+                            v1_meta["subtitles"]["burn_error"] = sub_res.output
+                            if burned_tmp.exists():
+                                burned_tmp.unlink(missing_ok=True)
+                    else:
+                        logger.warning("Legenda gerada sem palavras/eventos para %s; mantendo sem burn-in.", clip.id)
+                except Exception as e:
+                    logger.warning("Legenda automática falhou para %s: %s", clip.id, e)
+                    v1_meta["subtitles"] = {"ok": False, "error": str(e)}
 
             # validate output is readable
             probe_out = run_cmd(["ffprobe", "-v", "error", "-show_format", "-of", "json", str(tmp_file)], timeout=60)
@@ -439,9 +504,10 @@ def run_job(
                 ffmpeg_cmd=cmd_spec.cmd,
                 output_file=str(out_file),
                 thumbnail=thumbnail_dict,
+                shorts_v1=v1_meta,
             )
             write_clip_metadata(clip_dir, meta_out)
-            manifest.set_clip_status(clip.id, status="done", title=clip.title, category=clip.category, output_path=str(out_file), error="", finished_at=now_iso(), command=cmd_spec.cmd, thumbnail=thumbnail_dict, thumbnail_status=("done" if thumbnail_dict.get("ok") else ("failed" if thumbnail_dict else "skipped")))
+            manifest.set_clip_status(clip.id, status="done", title=clip.title, category=clip.category, output_path=str(out_file), error="", finished_at=now_iso(), command=cmd_spec.cmd, thumbnail=thumbnail_dict, thumbnail_status=("done" if thumbnail_dict.get("ok") else ("failed" if thumbnail_dict else "skipped")), shorts_v1=v1_meta)
             summary_rows.append({"clip_id": clip.id, "category": clip.category, "status": "done", "title": clip.title, "start": format_ts(clip.start_sec), "end": format_ts(clip.end_sec), "duration_sec": round(clip.duration_sec, 3), "output_file": str(out_file), "error": "", "thumb_path": thumbnail_dict.get("thumb_path", ""), "thumb_prompt_path": thumbnail_dict.get("prompt_path", "")})
             processed += 1
         except Exception as e:  # noqa: BLE001

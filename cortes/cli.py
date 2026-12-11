@@ -22,7 +22,7 @@ def _build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--margin-before", type=float, default=1.5, help="Segundos antes do início (default: 1.5)")
         sp.add_argument("--margin-after", type=float, default=2.5, help="Segundos depois do fim (default: 2.5)")
         sp.add_argument("--mode", choices=["accurate", "fast"], default="accurate", help="accurate=re-encode preciso (default), fast=stream copy")
-        sp.add_argument("--short-crop", choices=["center", "left", "right", "custom"], default="center", help="Enquadramento do short 9:16")
+        sp.add_argument("--short-crop", choices=["center", "left", "right", "custom", "smart"], default="center", help="Enquadramento do short 9:16 (smart=foco em falante/rosto)")
         sp.add_argument("--crop-x", type=float, default=0.5, help="Posição horizontal do crop custom (0.0=esq, 1.0=dir)")
         sp.add_argument("--video-encoder", default="libx264", help="Encoder de vídeo (ex.: libx264, h264_nvenc)")
         sp.add_argument("--video-preset", default="medium", help="Preset do encoder (libx264)")
@@ -34,6 +34,16 @@ def _build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--thumb-candidates", type=int, default=3, help="Quantidade de frames candidatos por corte (default: 3)")
         sp.add_argument("--thumb-offset", type=float, default=1.0, help="Offset inicial (s) dentro do clip para o 1º frame (default: 1.0)")
         sp.add_argument("--thumb-step", type=float, default=2.0, help="Intervalo (s) entre candidatos de frame (default: 2.0)")
+        # v0.1
+        sp.add_argument("--smart-crop", action="store_true", help="Ativa enquadramento dinâmico (foco em rosto/falante) nos Shorts")
+        sp.add_argument("--no-smart-crop", action="store_true", help="Desativa smart crop")
+        sp.add_argument("--bgm", default="", help="Música de fundo: 'random', nome do arquivo em assets/musicas, ou vazio para desligar")
+        sp.add_argument("--no-bgm", action="store_true", help="Desativa música de fundo")
+        sp.add_argument("--bgm-dir", default="assets/musicas", help="Pasta de músicas livres (default: assets/musicas)")
+        sp.add_argument("--bgm-volume-db", type=float, default=-20.0, help="Volume base da música em dB (default: -20)")
+        sp.add_argument("--subs", action="store_true", help="Ativa legendas karaokê (faster-whisper local)")
+        sp.add_argument("--no-subs", action="store_true", help="Desativa legendas")
+        sp.add_argument("--subs-model", default="auto", help="Modelo whisper: auto|small|medium (default: auto)")
 
     sp_parse = sub.add_parser("parse", help="Faz dry-run do parsing do texto Gemini e gera parsed_clips.json")
     sp_parse.add_argument("--url", default="", help="URL do vídeo do YouTube")
@@ -64,6 +74,19 @@ def _build_parser() -> argparse.ArgumentParser:
     sp_resume.add_argument("--retry-failed", action="store_true", help="Tenta novamente apenas/ inclusive falhos")
     sp_resume.add_argument("--force", action="store_true", help="Refaz tudo")
     sp_resume.add_argument("--verbose", action="store_true", help="Log detalhado")
+    # v0.1 overrides
+    sp_resume.add_argument("--short-crop", choices=["center", "left", "right", "custom", "smart"], default=None)
+    sp_resume.add_argument("--crop-x", type=float, default=None)
+    sp_resume.add_argument("--smart-crop", action="store_true")
+    sp_resume.add_argument("--no-smart-crop", action="store_true")
+    sp_resume.add_argument("--bgm", default="")
+    sp_resume.add_argument("--no-bgm", action="store_true")
+    sp_resume.add_argument("--bgm-dir", default="assets/musicas")
+    sp_resume.add_argument("--bgm-volume-db", type=float, default=-20.0)
+    sp_resume.add_argument("--subs", action="store_true")
+    sp_resume.add_argument("--no-subs", action="store_true")
+    sp_resume.add_argument("--subs-model", default="auto")
+    sp_resume.add_argument("--no-thumbs", action="store_true")
 
     sp_thumbs = sub.add_parser("thumbs", help="Gera/rega thumbnails e prompts para clipes já renderizados")
     sp_thumbs.add_argument("--manifest", required=True, help="Caminho para manifest.json")
@@ -103,6 +126,38 @@ def _config_from_args(args: argparse.Namespace) -> RenderConfig:
         cfg.thumb_offset_sec = float(args.thumb_offset)
     if hasattr(args, "thumb_step"):
         cfg.thumb_step_sec = float(args.thumb_step)
+
+    # v0.1
+    if getattr(args, "smart_crop", False) or str(getattr(args, "short_crop", "")) == "smart":
+        cfg.smart_crop_enabled = True
+        cfg.short_crop = "smart"
+    if getattr(args, "no_smart_crop", False):
+        cfg.smart_crop_enabled = False
+        if cfg.short_crop == "smart":
+            cfg.short_crop = "center"
+
+    bgm = str(getattr(args, "bgm", "") or "").strip()
+    if bgm:
+        cfg.bgm_enabled = True
+        if bgm.lower() == "random":
+            cfg.bgm_mode = "random"
+            cfg.bgm_track = ""
+        else:
+            cfg.bgm_mode = "fixed"
+            cfg.bgm_track = bgm
+    if getattr(args, "no_bgm", False):
+        cfg.bgm_enabled = False
+    if hasattr(args, "bgm_dir"):
+        cfg.bgm_dir = str(getattr(args, "bgm_dir") or cfg.bgm_dir)
+    if hasattr(args, "bgm_volume_db"):
+        cfg.bgm_volume_db = float(getattr(args, "bgm_volume_db"))
+
+    if getattr(args, "subs", False):
+        cfg.subs_enabled = True
+    if getattr(args, "no_subs", False):
+        cfg.subs_enabled = False
+    if hasattr(args, "subs_model"):
+        cfg.subs_model = str(getattr(args, "subs_model") or "auto")
     return cfg
 
 
@@ -190,6 +245,41 @@ def cmd_resume(args: argparse.Namespace) -> int:
     for k, v in cfg_dict.items():
         if hasattr(cfg, k):
             setattr(cfg, k, v)
+    # apply CLI overrides
+    if getattr(args, "short_crop", None):
+        cfg.short_crop = str(args.short_crop)
+        if cfg.short_crop == "smart":
+            cfg.smart_crop_enabled = True
+    if getattr(args, "crop_x", None) is not None:
+        cfg.short_crop_x = float(args.crop_x)
+    if getattr(args, "smart_crop", False):
+        cfg.smart_crop_enabled = True
+        cfg.short_crop = "smart"
+    if getattr(args, "no_smart_crop", False):
+        cfg.smart_crop_enabled = False
+        if cfg.short_crop == "smart":
+            cfg.short_crop = "center"
+    bgm = str(getattr(args, "bgm", "") or "").strip()
+    if bgm:
+        cfg.bgm_enabled = True
+        if bgm.lower() == "random":
+            cfg.bgm_mode = "random"; cfg.bgm_track = ""
+        else:
+            cfg.bgm_mode = "fixed"; cfg.bgm_track = bgm
+    if getattr(args, "no_bgm", False):
+        cfg.bgm_enabled = False
+    if getattr(args, "bgm_dir", None):
+        cfg.bgm_dir = str(args.bgm_dir)
+    if getattr(args, "bgm_volume_db", None) is not None:
+        cfg.bgm_volume_db = float(args.bgm_volume_db)
+    if getattr(args, "subs", False):
+        cfg.subs_enabled = True
+    if getattr(args, "no_subs", False):
+        cfg.subs_enabled = False
+    if getattr(args, "subs_model", None):
+        cfg.subs_model = str(args.subs_model)
+    if getattr(args, "no_thumbs", False):
+        cfg.thumbnails_enabled = False
 
     job = VideoJob(
         url=str(data.get("url") or video.get("webpage_url") or ""),

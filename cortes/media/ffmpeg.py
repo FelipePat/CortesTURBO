@@ -5,7 +5,9 @@ from pathlib import Path
 
 from ..config import RenderConfig
 from ..utils.subprocessx import CmdResult, run_cmd
+from .bgm import build_bgm_audio_filter
 from .framing import build_short_video_filter
+from .subtitles import ffmpeg_escape_filter_path
 
 
 @dataclass(slots=True)
@@ -54,11 +56,16 @@ def build_cut_command(
     config: RenderConfig,
     kind: str,  # long|short
     has_audio: bool = True,
+    *,
+    crop_x_expr: str | None = None,
+    crop_y_expr: str | None = None,
+    bgm_path: Path | None = None,
+    subtitles_ass_path: Path | None = None,
 ) -> RenderCommand:
     if duration_sec <= 0:
         raise ValueError("duration_sec deve ser > 0")
 
-    base = [
+    cmd: list[str] = [
         "ffmpeg",
         "-hide_banner",
         "-loglevel",
@@ -68,33 +75,48 @@ def build_cut_command(
         f"{start_sec:.3f}",
         "-i",
         str(source),
-        "-t",
-        f"{duration_sec:.3f}",
-        "-map",
-        "0:v:0",
     ]
-    if has_audio:
-        base += ["-map", "0:a:0?"]
-    base += ["-sn", "-dn"]
+    has_bgm = bool(bgm_path and kind == "short")
+    if has_bgm and bgm_path is not None:
+        cmd += ["-stream_loop", "-1", "-i", str(bgm_path)]
 
-    if config.mode == "fast":
-        # fast preview mode (may be keyframe-imprecise)
-        cmd = base + ["-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", str(output)]
+    cmd += ["-t", f"{duration_sec:.3f}"]
+
+    if config.mode == "fast" and not has_bgm and not subtitles_ass_path and not crop_x_expr:
+        cmd += ["-map", "0:v:0"]
+        if has_audio:
+            cmd += ["-map", "0:a:0?"]
+        cmd += ["-sn", "-dn", "-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", str(output)]
         return RenderCommand(cmd=cmd, output_path=output, mode=config.mode)
 
-    # accurate mode
-    cmd = base + _common_video_args(config)
+    # Video filter
     if kind == "short":
-        vf = build_short_video_filter(config)
-        cmd += ["-vf", vf]
+        vf = build_short_video_filter(config, crop_x_expr=crop_x_expr, crop_y_expr=crop_y_expr)
     else:
-        # preserve original frame; only normalize pixel format for compatibility
-        cmd += ["-vf", "format=yuv420p"]
+        vf = "format=yuv420p"
+    if subtitles_ass_path and kind == "short":
+        ass = ffmpeg_escape_filter_path(subtitles_ass_path)
+        vf = f"{vf},subtitles='{ass}'"
 
-    if has_audio:
-        cmd += _common_audio_args(config)
+    filter_parts: list[str] = [f"[0:v]{vf}[vout]"]
+    if has_bgm:
+        filter_parts.append(build_bgm_audio_filter(config, duration_sec, has_voice=has_audio))
+        cmd += ["-filter_complex", ";".join(filter_parts), "-map", "[vout]", "-map", "[aout]"]
     else:
-        cmd += ["-an"]
+        cmd += ["-filter_complex", ";".join(filter_parts), "-map", "[vout]"]
+        if has_audio:
+            cmd += ["-map", "0:a:0?"]
+
+    cmd += ["-sn", "-dn"] + _common_video_args(config)
+
+    if has_bgm:
+        # audio already filtered
+        cmd += ["-c:a", config.audio_codec, "-b:a", config.audio_bitrate, "-ac", "2", "-ar", str(config.audio_rate)]
+    else:
+        if has_audio:
+            cmd += _common_audio_args(config)
+        else:
+            cmd += ["-an"]
 
     cmd += ["-movflags", "+faststart", str(output)]
     return RenderCommand(cmd=cmd, output_path=output, mode=config.mode)
