@@ -228,12 +228,14 @@ def _job_public(job: dict) -> dict:
 
 
 def _start_job(target, *args) -> str:
+    from cortes.utils.subprocessx import clear_cancel
     with _job_lock:
         for j in _jobs.values():
             if j.get("status") == "running":
                 raise RuntimeError("RUNNING")
         job_id = uuid.uuid4().hex[:12]
         _jobs[job_id] = {"job_id": job_id, "status": "running", "manifest": "", "layout": "", "processed": 0, "skipped": 0, "failed": 0, "total": 0, "errors": [], "warnings": [], "error": ""}
+    clear_cancel()
 
     def worker():
         try:
@@ -242,7 +244,10 @@ def _start_job(target, *args) -> str:
                 job = _jobs.get(job_id, {})
                 if job.get("status") == "cancelled":
                     return
-                job.update({"status": "done"})
+                if isinstance(result, dict) and result.get("cancelled"):
+                    job.update({"status": "cancelled", "error": "Cancelado pelo usuário."})
+                else:
+                    job.update({"status": "done"})
                 if isinstance(result, dict):
                     for k in ["manifest", "layout", "processed", "skipped", "failed", "total", "errors", "warnings"]:
                         if k in result:
@@ -581,14 +586,16 @@ class Handler(BaseHTTPRequestHandler):
             return _json_response(self, 200, {"ok": proc.returncode == 0, "output": out[-8000:], "error": "" if proc.returncode == 0 else out[-2000:]})
 
         if path == "/api/cancel":
+            from cortes.utils.subprocessx import terminate_current_process
+            killed = terminate_current_process()
             with _job_lock:
                 running = [j for j in _jobs.values() if j.get("status") == "running"]
                 for j in running:
                     j["status"] = "cancelled"
                     j["error"] = "Cancelado pelo usuário."
                 if not running:
-                    return _json_response(self, 200, {"ok": True, "message": "Nenhum job em execução."})
-            return _json_response(self, 200, {"ok": True, "message": "Job cancelado. Você já pode iniciar outro."})
+                    return _json_response(self, 200, {"ok": True, "message": "Nenhum job em execução.", "killed_process": killed})
+            return _json_response(self, 200, {"ok": True, "message": "Job cancelado. Você já pode iniciar outro.", "killed_process": killed})
 
         return _error(self, 404, "Rota não encontrada.")
 

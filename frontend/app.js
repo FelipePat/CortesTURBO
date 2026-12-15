@@ -43,16 +43,23 @@
     if (cancel) cancel.hidden = !activeJob;
     $('form-state').textContent = value ? '[ AGUARDE O SERVIDOR ]' : activeJob ? '[ PROCESSANDO NO SEU PC ]' : '[ PRONTO PARA COMEÇAR ]';
   }
-  function payload() {
+    function payload() {
     if (!$('cut-form').reportValidity()) return null;
-    const url = new URL($('url').value.trim());
-    const hosts = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'www.youtu.be'];
-    if (!hosts.includes(url.hostname) || !['http:', 'https:'].includes(url.protocol)) {
-      notice('Informe uma URL válida do YouTube.', 'error'); return null;
+    const urlRaw = $('url').value.trim();
+    const sourceFile = (($('source-file') && $('source-file').value) || '').trim();
+    if (!urlRaw && !sourceFile) { notice('Informe uma URL do YouTube ou um arquivo local.', 'error'); return null; }
+    if (urlRaw) {
+      try {
+        const url = new URL(urlRaw);
+        const hosts = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'www.youtu.be', 'music.youtube.com'];
+        if (!hosts.includes(url.hostname) || !['http:', 'https:'].includes(url.protocol)) {
+          notice('Informe uma URL válida do YouTube.', 'error'); return null;
+        }
+      } catch (_) { notice('Informe uma URL válida do YouTube.', 'error'); return null; }
     }
     if (!$('gemini').value.trim()) { notice('Cole a resposta do Gemini antes de continuar.', 'error'); return null; }
     return {
-      url: url.href, gemini_text: $('gemini').value.trim(),
+      url: urlRaw, source_file: sourceFile, gemini_text: $('gemini').value.trim(),
       only: document.querySelector('input[name="only"]:checked').value,
       margin_before: Number($('margin-before').value), margin_after: Number($('margin-after').value),
       mode: $('mode').value, short_crop: $('crop').value, crop_x: Number($('crop-x').value),

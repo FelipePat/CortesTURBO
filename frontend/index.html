@@ -21,8 +21,10 @@
       <section class="panel" aria-labelledby="new-title">
         <div class="panel-title"><h2 id="new-title"><span>01</span> NOVO CORTE</h2><span>YOUTUBE → CORTES + SHORTS</span></div>
         <div class="panel-body">
-          <label for="url">URL do YouTube <span class="required">*</span></label>
-          <input id="url" name="url" type="url" placeholder="https://www.youtube.com/watch?v=..." required autocomplete="off">
+          <label for="url">URL do YouTube <span style="color:var(--text-tertiary);font-weight:400">(ou use arquivo local)</span></label>
+          <input id="url" name="url" type="url" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off">
+          <label for="source-file" style="margin-top:14px">Arquivo local (opcional, em vez de baixar)</label>
+          <input id="source-file" name="source_file" type="text" placeholder="C:\Videos\meu-video.mp4" autocomplete="off">
           <div class="label-row"><label for="gemini">Resposta do Gemini <span class="required">*</span></label><span>COLE O TEXTO COMPLETO</span></div>
           <textarea id="gemini" name="gemini_text" rows="7" placeholder="Cole aqui a resposta do Ask Gemini com os melhores momentos, títulos e timestamps do vídeo..." required></textarea>
           <p class="hint">O Gemini fica por sua conta. Aqui, é só colar a resposta.</p>

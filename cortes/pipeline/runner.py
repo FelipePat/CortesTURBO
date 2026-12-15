@@ -20,7 +20,7 @@ from ..parsing.timeparse import format_ts
 from ..utils.deps import check_all, missing_required
 from ..utils.fs import ensure_dir, file_size, has_disk_space, read_text, slugify, write_json_atomic, write_text_atomic
 from ..utils.log import get_logger, setup_logging
-from ..utils.subprocessx import run_cmd
+from ..utils.subprocessx import is_cancelled, run_cmd
 from .checkpoint import init_manifest, load_manifest
 
 
@@ -153,9 +153,10 @@ def run_job(
     missing = missing_required(dep_statuses)
     # For dry-run parsing-only we can relax ffmpeg/yt-dlp? but better enforce for real run.
     if not dry_run:
-        if missing:
-            msgs = [f"- {s.name}: {s.error}" for s in missing]
-            raise JobError("Dependências ausentes:\n" + "\n".join(msgs))
+        missing_effective = [s for s in missing if not (job.source_file and s.name == "yt-dlp")]
+        if missing_effective:
+            msgs = [f"- {s.name}: {s.error}" for s in missing_effective]
+            raise JobError("Depend?ncias ausentes:\n" + "\n".join(msgs))
     else:
         # in dry-run, allow missing yt-dlp only when local source is used and we won't download; ffprobe useful but not mandatory
         pass
@@ -291,6 +292,11 @@ def run_job(
     failed = 0
 
     for idx, clip in enumerate(clips, start=1):
+        if is_cancelled():
+            logger.warning("Cancelamento solicitado; interrompendo job.")
+            manifest.data["status"] = "cancelled"
+            manifest.save()
+            break
         if clip.status == "skipped":
             manifest.set_clip_status(clip.id, status="skipped", error=clip.error, title=clip.title, category=clip.category)
             summary_rows.append({"clip_id": clip.id, "category": clip.category, "status": "skipped", "title": clip.title, "start": format_ts(clip.start_sec), "end": format_ts(clip.end_sec), "duration_sec": round(clip.duration_sec, 3), "output_file": "", "error": clip.error})
@@ -532,7 +538,11 @@ def run_job(
     manifest.data["summary"] = {"processed": processed, "skipped": skipped, "failed": failed, "total": len(clips)}
     manifest.save()
 
-    logger.info("Concluído. processados=%d pulados=%d falhos=%d", processed, skipped, failed)
+    cancelled = is_cancelled()
+    if cancelled:
+        logger.warning("Job cancelado pelo usuário. processados=%d pulados=%d falhos=%d", processed, skipped, failed)
+    else:
+        logger.info("Concluído. processados=%d pulados=%d falhos=%d", processed, skipped, failed)
     logger.info("Manifest: %s", layout.manifest_path)
     logger.info("Resumo CSV: %s", summary_path)
 
@@ -546,4 +556,5 @@ def run_job(
         "total": len(clips),
         "parse_errors": report.errors,
         "warnings": report.warnings + warnings,
+        "cancelled": cancelled,
     }
