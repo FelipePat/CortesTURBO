@@ -55,10 +55,11 @@ class RenderConfig:
     subs_compute_type: str = "auto"  # auto|int8|float16
     subs_words_per_line: int = 3
     subs_max_lines: int = 2
-    subs_margin_v: int = 180
+    subs_margin_v: int = 320
     subs_font: str = "Arial Black"
-    subs_font_size: int = 62
+    subs_font_size: int = 74
     subs_karaoke: bool = True
+    subs_preset: str = "clean"  # clean|karaoke|minimal
 
 
 DEFAULT_RENDER = RenderConfig()

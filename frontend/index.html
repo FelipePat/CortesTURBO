@@ -25,9 +25,13 @@
           <input id="url" name="url" type="url" placeholder="https://www.youtube.com/watch?v=..." autocomplete="off">
           <label for="source-file" style="margin-top:14px">Arquivo local (opcional, em vez de baixar)</label>
           <input id="source-file" name="source_file" type="text" placeholder="C:\Videos\meu-video.mp4" autocomplete="off">
-          <div class="label-row"><label for="gemini">Resposta do Gemini <span class="required">*</span></label><span>COLE O TEXTO COMPLETO</span></div>
-          <textarea id="gemini" name="gemini_text" rows="7" placeholder="Cole aqui a resposta do Ask Gemini com os melhores momentos, títulos e timestamps do vídeo..." required></textarea>
-          <p class="hint">O Gemini fica por sua conta. Aqui, é só colar a resposta.</p>
+          <div class="label-row"><label for="gemini">Prompt / Resposta do Gemini <span class="required">*</span></label><span>COPIE O PROMPT ? COLE NO GEMINI ? COLE A RESPOSTA AQUI</span></div>
+          <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+            <button class="btn btn-ghost" id="btn-copy-prompt" type="button">Copiar prompt</button>
+            <button class="btn btn-restore-prompt" type="button">Restaurar prompt</button>
+          </div>
+          <textarea id="gemini" name="gemini_text" rows="10" placeholder="Cole aqui a resposta do Ask Gemini..." required></textarea>
+          <p class="hint">O campo j? vem com um prompt pronto. Copie, use no Ask Gemini do YouTube e depois cole a resposta por cima.</p>
         </div>
       </section>
       <section class="panel options" aria-labelledby="options-title">

@@ -9,6 +9,8 @@ import threading
 import uuid
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -304,11 +306,45 @@ def _list_bgm_tracks() -> list[str]:
     return sorted([p.name for p in ASSETS_MUSICAS_DIR.iterdir() if p.is_file() and p.suffix.lower() in exts])
 
 
+def now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00','Z')
+
+
+def _is_under_root(p: Path) -> bool:
+    try:
+        p.resolve().relative_to(ROOT.resolve())
+        return True
+    except Exception:
+        return False
+
+
+def _safe_delete_path(p: Path) -> bool:
+    # Only delete files/dirs inside project output root
+    try:
+        rp = p.resolve()
+        rp.relative_to((ROOT / "output").resolve())
+    except Exception:
+        return False
+    if not rp.exists():
+        return False
+    if rp.is_dir():
+        shutil.rmtree(rp, ignore_errors=False)
+    else:
+        rp.unlink()
+    return True
+
+
 def _files_for_manifest(manifest_path: Path) -> list[dict]:
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     clips = data.get("clips", {}) or {}
-    root = manifest_path.parent.resolve()
     items: list[dict] = []
+    def rel_url(p: Path) -> str:
+        try:
+            rp = p.resolve().relative_to(ROOT.resolve())
+        except Exception:
+            return ""
+        return "/" + rp.as_posix()
+
     for clip_id, entry in clips.items():
         out = str(entry.get("output_path") or "")
         if not out:
@@ -319,20 +355,23 @@ def _files_for_manifest(manifest_path: Path) -> list[dict]:
         clip_dir = clip_mp4.parent
         thumb = clip_dir / "thumb_base.png"
         prompt = clip_dir / "thumb_prompt.txt"
-        def rel_url(p: Path) -> str:
-            try:
-                rp = p.resolve().relative_to(ROOT.resolve())
-            except Exception:
-                return ""
-            return "/" + rp.as_posix()
+        publish = entry.get("publish") if isinstance(entry.get("publish"), dict) else {}
+        publish_video = Path(str(publish.get("video") or "")) if publish.get("video") else None
+        publish_thumb = Path(str(publish.get("thumb_base.png") or "")) if publish.get("thumb_base.png") else None
+        publish_prompt = Path(str(publish.get("thumb_prompt.txt") or "")) if publish.get("thumb_prompt.txt") else None
         items.append({
             "clip_id": clip_id,
             "category": entry.get("category", ""),
             "title": entry.get("title", ""),
+            "url": rel_url(clip_mp4),
             "video_url": rel_url(clip_mp4),
-            "thumb_url": rel_url(thumb) if thumb.exists() else "",
-            "prompt_url": rel_url(prompt) if prompt.exists() else "",
+            "thumb_url": rel_url(publish_thumb) if publish_thumb and publish_thumb.exists() else (rel_url(thumb) if thumb.exists() else ""),
+            "prompt_url": rel_url(publish_prompt) if publish_prompt and publish_prompt.exists() else (rel_url(prompt) if prompt.exists() else ""),
             "status": entry.get("status", ""),
+            "output_path": str(clip_mp4),
+            "publish_path": str(publish_video) if publish_video and publish_video.exists() else "",
+            "publish_url": rel_url(publish_video) if publish_video and publish_video.exists() else "",
+            "publish_dir": str((publish_video.parent) if publish_video and publish_video.exists() else (manifest_path.parent / "_publicar")),
         })
     items.sort(key=lambda x: (str(x.get("category")), str(x.get("clip_id"))))
     return items
@@ -596,6 +635,108 @@ class Handler(BaseHTTPRequestHandler):
                 if not running:
                     return _json_response(self, 200, {"ok": True, "message": "Nenhum job em execução.", "killed_process": killed})
             return _json_response(self, 200, {"ok": True, "message": "Job cancelado. Você já pode iniciar outro.", "killed_process": killed})
+
+        if path == "/api/open-path":
+            raw = str((data or {}).get("path") or "").strip()
+            if not raw:
+                return _error(self, 400, "path é obrigatório.")
+            try:
+                pth = Path(raw)
+                if not pth.is_absolute():
+                    pth = (ROOT / pth).resolve()
+                else:
+                    pth = pth.resolve()
+                pth.relative_to(ROOT.resolve())
+            except Exception:
+                return _error(self, 400, "Caminho inválido.")
+            if not pth.exists():
+                return _error(self, 404, "Caminho não encontrado.")
+            try:
+                import os
+                if os.name == "nt":
+                    if pth.is_file():
+                        subprocess.Popen(["explorer", "/select,", str(pth)])
+                    else:
+                        subprocess.Popen(["explorer", str(pth)])
+                else:
+                    subprocess.Popen(["xdg-open", str(pth)])
+            except Exception as e:
+                return _error(self, 500, f"Falha ao abrir caminho: {e}")
+            return _json_response(self, 200, {"ok": True, "path": str(pth)})
+
+        if path == "/api/delete-clip":
+            manifest_raw = str((data or {}).get("manifest") or "").strip()
+            clip_id = str((data or {}).get("clip_id") or "").strip()
+            if not manifest_raw or not clip_id:
+                return _error(self, 400, "manifest e clip_id são obrigatórios.")
+            try:
+                manifest_path = _safe_manifest_path(manifest_raw)
+            except Exception as e:
+                return _error(self, 400, str(e))
+            try:
+                manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except Exception:
+                return _error(self, 400, "manifest.json inválido.")
+            clips = manifest_data.get("clips", {}) or {}
+            entry = clips.get(clip_id)
+            if not isinstance(entry, dict):
+                return _error(self, 404, "Clip não encontrado no manifest.")
+
+            deleted = []
+            errors = []
+
+            # Delete clip output directory (contains mp4/thumb/prompt/metadata/temp)
+            out = str(entry.get("output_path") or "")
+            if out:
+                outp = Path(out)
+                clip_dir = outp.parent
+                try:
+                    if _safe_delete_path(clip_dir):
+                        deleted.append(str(clip_dir))
+                except Exception as e:
+                    errors.append(f"Falha ao apagar pasta do clip: {e}")
+
+            # Delete publish copies
+            publish = entry.get("publish") if isinstance(entry.get("publish"), dict) else {}
+            for key in ["video", "thumb_base.png", "thumb_prompt.txt", "metadata"]:
+                pval = str(publish.get(key) or "").strip()
+                if not pval:
+                    continue
+                pp = Path(pval)
+                try:
+                    if pp.exists() and _safe_delete_path(pp):
+                        deleted.append(str(pp))
+                except Exception as e:
+                    errors.append(f"Falha ao apagar publish ({key}): {e}")
+
+            # Also remove common publish sidecars if present
+            pub_video = str(publish.get("video") or "")
+            if pub_video:
+                pv = Path(pub_video)
+                for extra in [pv.with_suffix(".thumb.png"), pv.with_suffix(".thumb_prompt.txt"), pv.with_suffix(".metadata.json")]:
+                    try:
+                        if extra.exists() and _safe_delete_path(extra):
+                            deleted.append(str(extra))
+                    except Exception:
+                        pass
+
+            # Update manifest entry (keep history)
+            entry["status"] = "deleted"
+            entry["deleted_at"] = now_iso()
+            entry["output_path"] = ""
+            entry["publish"] = {}
+            entry["thumbnail"] = entry.get("thumbnail") or {}
+            clips[clip_id] = entry
+            manifest_data["clips"] = clips
+            manifest_data["updated_at"] = now_iso()
+            try:
+                atomic = manifest_path.with_suffix(".json.tmp")
+                atomic.write_text(json.dumps(manifest_data, ensure_ascii=False, indent=2), encoding="utf-8")
+                atomic.replace(manifest_path)
+            except Exception as e:
+                return _error(self, 500, f"Falha ao atualizar manifest: {e}")
+
+            return _json_response(self, 200, {"ok": True, "clip_id": clip_id, "deleted": deleted, "errors": errors})
 
         return _error(self, 404, "Rota não encontrada.")
 

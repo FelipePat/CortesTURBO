@@ -240,14 +240,38 @@ def select_best_frame(candidates: list[FrameCandidate], config: RenderConfig) ->
 
 def _suggest_short_text(title: str, hook: str) -> str:
     base = (hook or title or "").strip()
-    # Remove punctuation and keep a short punchy suggestion (2-4 words).
-    base = re.sub(r"[^\w\sÀ-ÿ-]+", " ", base, flags=re.UNICODE)
+    base = re.sub(r"[^\w\s?-?-]+", " ", base, flags=re.UNICODE)
     base = re.sub(r"[_-]+", " ", base)
     words = [w for w in base.split() if len(w) > 1]
-    if not words:
-        words = ["MOMENTO", "CHAVE"]
-    suggestion = " ".join(words[:4]).upper()
-    return suggestion
+    stop = {"que", "para", "com", "uma", "uns", "umas", "dos", "das", "por", "isso", "essa", "esse", "este", "esta", "como", "mais", "menos", "muito", "sobre", "quando", "depois", "antes", "porque", "sobre", "the", "and"}
+    punch = [w for w in words if w.lower() not in stop]
+    pick = punch[:4] if punch else (words[:4] if words else ["MOMENTO", "CHAVE"])
+    return " ".join(pick).upper()
+
+
+def _thumbnail_text_ideas(title: str, hook: str) -> list[str]:
+    base = (hook or title or "").strip()
+    words = [w for w in re.sub(r"[^\w\s?-?-]+", " ", base, flags=re.UNICODE).split() if len(w) > 2]
+    # simple, local heuristics (no API): create punchy variants
+    t = (title or "").strip()
+    ideas = []
+    if t:
+        ideas.append(_suggest_short_text(t, t))
+    if hook and hook != t:
+        ideas.append(_suggest_short_text(hook, hook))
+    if words:
+        ideas.append(" ".join(words[:3]).upper())
+        ideas.append(("ISSO MUDA TUDO" if len(words) > 2 else "OLHA ISSO"))
+    # dedupe
+    out = []
+    seen = set()
+    for i in ideas:
+        k = i.strip().upper()
+        if not k or k in seen:
+            continue
+        seen.add(k)
+        out.append(k)
+    return out[:4] or ["MOMENTO CHAVE"]
 
 
 def build_thumbnail_prompt(*, clip: Clip, video_title: str, url: str, frame_filename: str) -> str:
@@ -256,36 +280,43 @@ def build_thumbnail_prompt(*, clip: Clip, video_title: str, url: str, frame_file
     tipo = "Short vertical" if is_short else "Corte longo horizontal"
     safe_hook = clip.hook or clip.context or clip.title
     safe_context = clip.context or "(sem contexto adicional informado)"
-    suggestion = _suggest_short_text(clip.title, safe_hook)
+    ideas = _thumbnail_text_ideas(clip.title, safe_hook)
+    suggestion = ideas[0]
 
     header = [
         "THUMBNAIL PREP (gerado automaticamente)",
         f"Tipo: {tipo}",
         f"Formato: {fmt}",
-        f"Título do corte: {clip.title}",
+        f"T?tulo do corte: {clip.title}",
         f"Gancho/frase principal: {safe_hook}",
         f"Contexto: {safe_context}",
-        f"Vídeo fonte: {video_title}",
+        f"V?deo fonte: {video_title}",
         f"URL: {url}",
         f"Frame base (anexar no Gemini): {frame_filename}",
+        "",
+        "Ideias de texto curto (2-4 palavras, escolha 1):",
+        *[f"- {x}" for x in ideas],
         "",
         "PROMPT (copiar e colar no Gemini com a imagem anexada):",
         "",
     ]
 
     prompt = (
-        f"Use a imagem anexada ({frame_filename}) como referência fiel do rosto, da expressão facial, da identidade da pessoa e do cenário real do vídeo. "
-        "Não invente outra pessoa, não troque o rosto, não altere a identidade e não crie um personagem diferente. "
-        f"Crie uma thumbnail de alto impacto para YouTube no formato {fmt}, para um {tipo.lower()}. "
-        f"Tema/título do corte: \"{clip.title}\". "
+        f"Use a imagem anexada ({frame_filename}) como refer?ncia fiel do rosto, da express?o facial, da identidade da pessoa e do cen?rio real do v?deo. "
+        "N?o invente outra pessoa, n?o troque o rosto, n?o altere a identidade e n?o crie um personagem diferente. "
+        f"Crie uma thumbnail MUITO chamativa e profissional para YouTube no formato {fmt}, estilo {tipo.lower()}, com foco em alto CTR. "
+        f"Tema/t?tulo do corte: \"{clip.title}\". "
         f"Gancho principal: \"{safe_hook}\". "
         f"Contexto do trecho: \"{safe_context}\". "
-        "Composição: enquadramento forte e limpo (close no rosto/expressão quando fizer sentido), com foco no assunto principal, "
-        "fundo simplificado, recorte limpo, iluminação de alto contraste, cores vibrantes porém realistas e alta nitidez. "
+        "Objetivo visual: gerar curiosidade imediata e emo??o forte em 1 segundo (no celular). "
+        "Composi??o: close forte no rosto/express?o (surpresa, tens?o, indigna??o ou foco), olhar direcionado, fundo desfocado/simplificado, "
+        "contraste alto, ilumina??o dram?tica mas realista, cores vibrantes (sem ficar artificial), nitidez alta, recorte limpo. "
+        "Adicione profundidade e destaque no sujeito (leve brilho/contorno sutil), sem exagerar. "
         "Adapte o enquadramento ao formato sem distorcer o rosto. "
-        "Reserve espaço negativo para um texto curto de 2 a 4 palavras, legível em tela pequena, com alto contraste e sem poluir a imagem. "
-        f"Sugestão de texto curto (2-4 palavras): \"{suggestion}\" (opcional, pode ajustar). "
-        "Não adicione logos, marcas d'água inventadas, textos longos ou elementos que não existam no contexto real."
+        "Reserve espa?o para TEXTO CURTO de 2 a 4 palavras, gigante, leg?vel no celular, com contraste m?ximo (ex.: branco/amarelo com contorno preto). "
+        f"Use uma destas ideias de texto (ou uma varia??o melhor): {', '.join(ideas)}. "
+        "Regras: sem texto longo, sem logos/marcas d'?gua inventadas, sem muitos elementos, sem poluir. "
+        "Se o tema permitir, use um elemento visual sutil de contexto no fundo (tecnologia/automobilismo/geopol?tica) sem tirar o foco do rosto."
     )
     return "\n".join(header) + prompt + "\n"
 

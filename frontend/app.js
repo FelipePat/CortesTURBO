@@ -57,7 +57,12 @@
         }
       } catch (_) { notice('Informe uma URL válida do YouTube.', 'error'); return null; }
     }
-    if (!$('gemini').value.trim()) { notice('Cole a resposta do Gemini antes de continuar.', 'error'); return null; }
+    const geminiVal = $('gemini').value.trim();
+    if (!geminiVal) { notice('Cole a resposta do Gemini antes de continuar.', 'error'); return null; }
+    if (geminiVal.includes('Responda exatamente neste formato') && !/\bIntervalo:\s*\d{1,2}:\d{2}/.test(geminiVal)) {
+      notice('Parece que voc? ainda est? com o prompt (n?o a resposta do Gemini). Copie o prompt, cole no Ask Gemini do YouTube e depois cole a resposta aqui.', 'error');
+      return null;
+    }
     return {
       url: urlRaw, source_file: sourceFile, gemini_text: $('gemini').value.trim(),
       only: document.querySelector('input[name="only"]:checked').value,
@@ -97,44 +102,106 @@
     if (action) node.addEventListener('click', action); return node;
   }
   function renderFiles(files) {
-    // The contract supplies a list of file URLs; no guessed output paths are requested.
-    const urls = files.map((file) => outputURL(typeof file === 'string' ? file : file && file.url)).filter(Boolean);
-    const signature = JSON.stringify(urls);
+    // Supports both legacy URL strings and rich objects from /api/jobs/{id}/files
+    const items = (files || []).map((file) => {
+      if (typeof file === 'string') {
+        const url = outputURL(file);
+        return url ? { url, title: filename(url), category: '', clip_id: '', thumb_url: '', prompt_url: '', output_path: '', publish_path: '', publish_dir: '' } : null;
+      }
+      const url = outputURL(file.url || file.video_url || file.publish_url);
+      if (!url) return null;
+      return {
+        url,
+        title: file.title || filename(url),
+        category: file.category || '',
+        clip_id: file.clip_id || '',
+        thumb_url: outputURL(file.thumb_url || ''),
+        prompt_url: outputURL(file.prompt_url || ''),
+        output_path: file.output_path || '',
+        publish_path: file.publish_path || '',
+        publish_dir: file.publish_dir || '',
+      };
+    }).filter(Boolean);
+
+    const signature = JSON.stringify(items.map(i => i.url));
     if (signature === fileSignature) return;
     fileSignature = signature;
-    const videos = urls.filter((url) => new URL(url).pathname.toLowerCase().endsWith('.mp4'));
-    $('results').replaceChildren(); $('results-empty').hidden = videos.length > 0;
-    $('file-count').textContent = videos.length + ' ARQUIVOS';
-    videos.forEach((url) => {
-      const directory = new URL('.', url).href;
-      const thumb = urls.find((item) => new URL('.', item).href === directory && filename(item) === 'thumb_base.png');
-      const prompt = urls.find((item) => new URL('.', item).href === directory && filename(item) === 'thumb_prompt.txt');
+    $('results').replaceChildren();
+    $('results-empty').hidden = items.length > 0;
+    $('file-count').textContent = items.length + ' ARQUIVOS';
+
+    items.forEach((item) => {
       const card = document.createElement('article'); card.className = 'result';
-      const video = document.createElement('video'); video.controls = true; video.preload = 'none'; video.playsInline = true; video.src = url; video.setAttribute('aria-label', filename(url));
-      const title = document.createElement('h3'); title.textContent = filename(url);
+      const video = document.createElement('video'); video.controls = true; video.preload = 'none'; video.playsInline = true; video.src = item.url; video.setAttribute('aria-label', item.title || filename(item.url));
+      const title = document.createElement('h3');
+      const badge = item.category ? `[${item.category.toUpperCase()}] ` : '';
+      title.textContent = (item.clip_id ? `${item.clip_id} ` : '') + badge + (item.title || filename(item.url));
+      const meta = document.createElement('p');
+      meta.className = 'hint';
+      meta.style.margin = '6px 0 0 0';
+      const pub = item.publish_path || item.output_path || '';
+      meta.textContent = pub ? pub : filename(item.url);
+
       const actions = document.createElement('div'); actions.className = 'result-actions';
-      const download = document.createElement('a'); download.className = 'button'; download.textContent = 'Baixar MP4'; download.href = url; download.download = filename(url); download.target = '_blank'; download.rel = 'noopener';
-      // Keep streaming downloads on the local server, rather than buffering large MP4s in RAM.
+      const download = document.createElement('a'); download.className = 'button'; download.textContent = 'Baixar MP4'; download.href = item.url; download.download = filename(item.url); download.target = '_blank'; download.rel = 'noopener';
       actions.append(download);
-      if (thumb) {
-        const link = document.createElement('a'); link.className = 'button'; link.textContent = 'Ver thumbnail'; link.href = thumb; link.target = '_blank'; link.rel = 'noopener'; actions.append(link);
-      } else actions.append(button('Thumbnail — em breve', null, true));
-      actions.append(button(prompt ? 'Copiar prompt' : 'Prompt — em breve', async () => {
+
+      if (item.thumb_url) {
+        const link = document.createElement('a'); link.className = 'button'; link.textContent = 'Ver thumbnail'; link.href = item.thumb_url; link.target = '_blank'; link.rel = 'noopener'; actions.append(link);
+      }
+
+      actions.append(button(item.prompt_url ? 'Copiar prompt' : 'Prompt ?', async () => {
         try {
           let response;
-          try { response = await fetch(prompt); } catch (_) { throw new Error(CONNECTION_ERROR); }
-          if (!response.ok) throw new Error('Não foi possível ler o prompt da thumbnail.');
+          try { response = await fetch(item.prompt_url); } catch (_) { throw new Error(CONNECTION_ERROR); }
+          if (!response.ok) throw new Error('N?o foi poss?vel ler o prompt da thumbnail.');
           const text = await response.text();
           try { await navigator.clipboard.writeText(text); notice('Prompt da thumbnail copiado.', 'success'); }
           catch (_) { $('prompt-text').value = text; $('prompt-dialog').showModal(); $('prompt-text').select(); }
         } catch (error) { notice(error.message, 'error'); }
-      }, !prompt));
-      card.append(video, title, actions); $('results').append(card);
+      }, !item.prompt_url));
+
+      const copyPathValue = item.publish_path || item.output_path;
+      actions.append(button('Copiar caminho', async () => {
+        try {
+          await navigator.clipboard.writeText(copyPathValue);
+          notice('Caminho copiado.', 'success');
+        } catch (_) {
+          notice('N?o foi poss?vel copiar o caminho.', 'error');
+        }
+      }, !copyPathValue));
+
+      const openTarget = item.publish_dir || (item.publish_path ? item.publish_path : item.output_path);
+      actions.append(button('Abrir pasta', async () => {
+        try {
+          await api('/api/open-path', { path: openTarget });
+        } catch (error) {
+          notice(error.message, 'error');
+        }
+      }, !openTarget));
+
+      actions.append(button('Apagar', async () => {
+        if (!manifest || !item.clip_id) { notice('Manifest/clip n?o identificado para apagar.', 'error'); return; }
+        const ok = window.confirm(`Apagar este corte do disco?\n\n${item.title || item.clip_id}\n\nEssa a??o remove o MP4/thumb/prompt do HD.`);
+        if (!ok) return;
+        try {
+          await api('/api/delete-clip', { manifest, clip_id: item.clip_id });
+          notice('Corte apagado do disco.', 'success');
+          fileSignature = '';
+          await loadFiles();
+        } catch (error) {
+          notice(error.message, 'error');
+        }
+      }, !(manifest && item.clip_id)));
+
+      card.append(video, title, meta, actions);
+      $('results').append(card);
     });
   }
-  async function loadFiles() {
-    const files = await api('/api/jobs/' + encodeURIComponent(jobId) + '/files');
-    if (!Array.isArray(files)) throw new Error('A lista de arquivos retornada pelo servidor é inválida.');
+    async function loadFiles() {
+    const data = await api('/api/jobs/' + encodeURIComponent(jobId) + '/files');
+    const files = Array.isArray(data) ? data : (data && Array.isArray(data.files) ? data.files : null);
+    if (!Array.isArray(files)) throw new Error('A lista de arquivos retornada pelo servidor ? inv?lida.');
     renderFiles(files);
   }
   function stopPolling() { clearTimeout(timer); timer = null; }
@@ -228,6 +295,56 @@
   const label = document.createElement('label'); label.htmlFor = 'prompt-text'; label.textContent = 'Prompt da thumbnail — selecione e copie';
   const text = document.createElement('textarea'); text.id = 'prompt-text'; text.readOnly = true; text.rows = 10;
   dialog.append(label, text, button('Fechar', () => dialog.close())); document.body.append(dialog);
+  function geminiPromptTemplate() {
+    const url = ($('url') && $('url').value.trim()) || '{{URL_DO_VIDEO}}';
+    return `Analise este v?deo e me d? os melhores cortes para publicar no YouTube.
+V?deo: ${url}
+
+Quero:
+- 4 a 6 cortes longos
+- 8 a 12 shorts
+- Para cada tema forte: 1 longo + 2 shorts
+
+Regras:
+- Longo: 6 a 10 minutos (s? passe de 10 se o trecho for muito completo)
+- Short: 20 a 60 segundos
+- Come?ar no gancho (sem introdu??o)
+- N?o terminar cortando a fala
+
+Responda exatamente neste formato (repita para cada corte):
+
+L001 - T?tulo do corte
+Intervalo: MM:SS - MM:SS
+Por que funciona: ...
+
+S001 - T?tulo do corte
+Intervalo: MM:SS - MM:SS
+Por que funciona: ...`;
+  }
+
+  function setGeminiPrompt() {
+    $('gemini').value = geminiPromptTemplate();
+  }
+
+  async function copyGeminiPrompt() {
+    const text = geminiPromptTemplate();
+    $('gemini').value = text;
+    try {
+      await navigator.clipboard.writeText(text);
+      notice('Prompt copiado. Cole no Ask Gemini do YouTube e depois volte para colar a resposta aqui.', 'success');
+    } catch (_) {
+      $('gemini').focus();
+      $('gemini').select();
+      notice('Prompt pronto (n?o deu para copiar automaticamente). Selecione e copie manualmente.', 'error');
+    }
+  }
+
+  const copyPromptBtn = $('btn-copy-prompt');
+  const restorePromptBtn = $('btn-restore-prompt');
+  if (copyPromptBtn) copyPromptBtn.addEventListener('click', copyGeminiPrompt);
+  if (restorePromptBtn) restorePromptBtn.addEventListener('click', () => { setGeminiPrompt(); notice('Prompt restaurado.', 'success'); });
+  if ($('gemini') && !$('gemini').value.trim()) setGeminiPrompt();
+
   window.addEventListener('pagehide', stopPolling);
   check();
 }());

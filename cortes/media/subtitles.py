@@ -99,12 +99,45 @@ def _group_words(words: list[WordTS], words_per_line: int, max_lines: int) -> li
     return groups
 
 
+def _subs_style(config: RenderConfig) -> dict[str, int | str]:
+    preset = str(getattr(config, "subs_preset", "clean") or "clean").lower().strip()
+    # Professional defaults for 1080x1920 shorts: readable, small footprint, safe bottom margin.
+    style = {
+        "font": config.subs_font or "Arial Black",
+        "size": int(config.subs_font_size or 74),
+        "margin_v": int(config.subs_margin_v or 320),
+        "margin_lr": 90,
+        "outline": 4,
+        "shadow": 1,
+        "words_per_line": int(config.subs_words_per_line or 3),
+        "max_lines": int(config.subs_max_lines or 2),
+        "primary": "&H00FFFFFF",
+        "secondary": "&H0000FFFF",  # yellow highlight
+        "outline_colour": "&H00000000",
+        "back_colour": "&H80000000",
+    }
+    if preset == "minimal":
+        style.update({"size": max(58, int(style["size"]) - 8), "outline": 3, "shadow": 0, "margin_v": int(style["margin_v"]) + 20, "words_per_line": 3})
+    elif preset == "karaoke":
+        style.update({"size": int(style["size"]) + 2, "outline": 4, "shadow": 1, "secondary": "&H0000FFFF", "words_per_line": min(4, int(style["words_per_line"]))})
+    else:  # clean
+        style.update({"secondary": "&H0000FFFF"})
+    # Clamp for safety
+    style["size"] = max(48, min(96, int(style["size"])))
+    style["margin_v"] = max(120, min(700, int(style["margin_v"])))
+    style["words_per_line"] = max(1, min(6, int(style["words_per_line"])))
+    style["max_lines"] = max(1, min(2, int(style["max_lines"])))
+    return style
+
+
 def build_ass_karaoke(words: list[WordTS], config: RenderConfig, play_res: tuple[int, int] = (1080, 1920)) -> str:
     w_res, h_res = play_res
-    font = config.subs_font
-    size = config.subs_font_size
-    margin_v = config.subs_margin_v
-    groups = _group_words(words, config.subs_words_per_line, config.subs_max_lines)
+    st = _subs_style(config)
+    font = str(st["font"])
+    size = int(st["size"])
+    margin_v = int(st["margin_v"])
+    margin_lr = int(st["margin_lr"])
+    groups = _group_words(words, int(st["words_per_line"]), int(st["max_lines"]))
 
     header = f"""[Script Info]
 ScriptType: v4.00+
@@ -115,7 +148,7 @@ WrapStyle: 2
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{font},{size},&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4,1.5,2,60,60,{margin_v},1
+Style: Default,{font},{size},{st['primary']},{st['secondary']},{st['outline_colour']},{st['back_colour']},-1,0,0,0,100,100,0,0,1,{st['outline']},{st['shadow']},2,{margin_lr},{margin_lr},{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -127,22 +160,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             continue
         start = max(0.0, grp[0].start)
         end = max(start + 0.2, grp[-1].end)
-        # Karaoke tags: {\kXX} duration in centiseconds per word
         parts: list[str] = []
-        prev_end = start
-        for i, w in enumerate(grp):
-            # small gap handling
-            gap = max(0.0, w.start - prev_end)
-            if gap > 0.05 and i == 0:
-                # shift start by using leading empty timing not necessary; keep simple
-                pass
+        for w in grp:
             dur_cs = max(1, int(round((max(0.05, w.end - w.start)) * 100)))
-            token = w.text.strip().replace("{", "(").replace("}", ")")
-            # highlight current word color via override: yellow secondary with \kf
-            parts.append(f"{{\\kf{dur_cs}}}{token}")
-            prev_end = w.end
-        text = " ".join(parts)
-        # center-bottom, with subtle boxless style
+            token = w.text.strip().replace("{", "(").replace("}", ")").replace("\\", "/")
+            if getattr(config, "subs_karaoke", True):
+                parts.append(f"{{\\kf{dur_cs}}}{token}")
+            else:
+                parts.append(token)
+        text = " ".join(parts).strip()
+        if not text:
+            continue
         line = f"Dialogue: 0,{_sec_to_ass_time(start)},{_sec_to_ass_time(end)},Default,,0,0,0,,{text}"
         events.append(line)
 

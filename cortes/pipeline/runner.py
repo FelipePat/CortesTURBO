@@ -42,6 +42,42 @@ def _select_clips(clips: list[Clip], only: str) -> list[Clip]:
     return [c for c in clips if c.category == only]
 
 
+def _publish_dir(layout: VideoLayout, category: str) -> Path:
+    # Flat folder for upload/publishing (easy to find files)
+    cat = "long" if category == "long" else "short"
+    p = layout.root / "_publicar" / cat
+    ensure_dir(p)
+    return p
+
+
+def _export_publish_files(*, layout: VideoLayout, clip: Clip, clip_index: int, out_file: Path, clip_dir: Path) -> dict[str, str]:
+    import shutil
+    pub_dir = _publish_dir(layout, clip.category)
+    kind = "LONG" if clip.category == "long" else "SHORT"
+    base = f"{clip_index:03d}_{kind}_{slugify(clip.title, max_len=70)}"
+    published: dict[str, str] = {}
+
+    pub_mp4 = pub_dir / f"{base}.mp4"
+    shutil.copy2(out_file, pub_mp4)
+    published["video"] = str(pub_mp4)
+
+    # copy thumbnail assets if present
+    for name, ext in [("thumb_base.png", ".thumb.png"), ("thumb_prompt.txt", ".thumb_prompt.txt")]:
+        src = clip_dir / name
+        if src.exists():
+            dst = pub_dir / f"{base}{ext}"
+            shutil.copy2(src, dst)
+            published[name] = str(dst)
+
+    # also copy metadata for convenience
+    meta_src = clip_dir / "metadata.json"
+    if meta_src.exists():
+        dst = pub_dir / f"{base}.metadata.json"
+        shutil.copy2(meta_src, dst)
+        published["metadata"] = str(dst)
+    return published
+
+
 def _validate_clip_bounds(clip: Clip, duration_sec: float, warnings: list[str]) -> Clip:
     if duration_sec > 0 and clip.start_sec >= duration_sec:
         clip.status = "skipped"
@@ -377,10 +413,11 @@ def run_job(
         # output paths
         category_dir = layout.long_dir if clip.category == "long" else layout.shorts_dir
         clip_index = int(clip.id[1:]) if len(clip.id) > 1 and clip.id[1:].isdigit() else idx
-        clip_dir = category_dir / f"{clip_index:03d}_{slugify(clip.title, max_len=60)}"
+        title_slug = slugify(clip.title, max_len=70) or clip.id.lower()
+        clip_dir = category_dir / f"{clip_index:03d}_{title_slug}"
         ensure_dir(clip_dir)
-        out_file = clip_dir / "clip.mp4"
-        tmp_file = clip_dir / "clip.tmp.mp4"
+        out_file = clip_dir / f"{clip_index:03d}_{title_slug}.mp4"
+        tmp_file = clip_dir / f"{clip_index:03d}_{title_slug}.tmp.mp4"
 
         logger.info("Renderizando %s (%s) %s-%s -> %s", clip.id, clip.category, format_ts(padded_start), format_ts(padded_end), out_file)
         manifest.set_clip_status(clip.id, status="running", title=clip.title, category=clip.category, started_at=now_iso(), output_path=str(out_file), error="")
@@ -430,7 +467,7 @@ def run_job(
                 raise RuntimeError("ffmpeg finalizou mas o arquivo de saída não foi criado corretamente")
 
             # Subtitles (burn-in as second pass for perfect sync)
-            if clip.category == "short" and config.subs_enabled:
+            if config.subs_enabled and clip.category == "short":
                 try:
                     subs = generate_subtitles_for_clip(tmp_file, clip_dir, config)
                     v1_meta["subtitles"] = subs
@@ -453,16 +490,23 @@ def run_job(
                         if sub_res.ok and burned_tmp.exists() and file_size(burned_tmp) > 0:
                             tmp_file.unlink(missing_ok=True)
                             burned_tmp.replace(tmp_file)
+                            v1_meta["subtitles_status"] = "burned"
+                            logger.info("Legenda aplicada em %s (%d palavras).", clip.id, int(subs.get("words_count", 0)))
                         else:
                             logger.warning("Falha ao queimar legendas em %s: %s", clip.id, sub_res.output)
+                            v1_meta["subtitles_status"] = "burn_failed"
                             v1_meta["subtitles"]["burn_error"] = sub_res.output
                             if burned_tmp.exists():
                                 burned_tmp.unlink(missing_ok=True)
                     else:
                         logger.warning("Legenda gerada sem palavras/eventos para %s; mantendo sem burn-in.", clip.id)
+                        v1_meta["subtitles_status"] = "empty"
                 except Exception as e:
-                    logger.warning("Legenda automática falhou para %s: %s", clip.id, e)
+                    logger.warning("Legenda autom?tica falhou para %s: %s", clip.id, e)
                     v1_meta["subtitles"] = {"ok": False, "error": str(e)}
+                    v1_meta["subtitles_status"] = "error"
+            elif config.subs_enabled and clip.category != "short":
+                v1_meta["subtitles_status"] = "skipped_non_short"
 
             # validate output is readable
             probe_out = run_cmd(["ffprobe", "-v", "error", "-show_format", "-of", "json", str(tmp_file)], timeout=60)
@@ -513,8 +557,13 @@ def run_job(
                 shorts_v1=v1_meta,
             )
             write_clip_metadata(clip_dir, meta_out)
-            manifest.set_clip_status(clip.id, status="done", title=clip.title, category=clip.category, output_path=str(out_file), error="", finished_at=now_iso(), command=cmd_spec.cmd, thumbnail=thumbnail_dict, thumbnail_status=("done" if thumbnail_dict.get("ok") else ("failed" if thumbnail_dict else "skipped")), shorts_v1=v1_meta)
-            summary_rows.append({"clip_id": clip.id, "category": clip.category, "status": "done", "title": clip.title, "start": format_ts(clip.start_sec), "end": format_ts(clip.end_sec), "duration_sec": round(clip.duration_sec, 3), "output_file": str(out_file), "error": "", "thumb_path": thumbnail_dict.get("thumb_path", ""), "thumb_prompt_path": thumbnail_dict.get("prompt_path", "")})
+            publish_paths = {}
+            try:
+                publish_paths = _export_publish_files(layout=layout, clip=clip, clip_index=clip_index, out_file=out_file, clip_dir=clip_dir)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Falha ao exportar para pasta _publicar (%s): %s", clip.id, e)
+            manifest.set_clip_status(clip.id, status="done", title=clip.title, category=clip.category, output_path=str(out_file), error="", finished_at=now_iso(), command=cmd_spec.cmd, thumbnail=thumbnail_dict, thumbnail_status=("done" if thumbnail_dict.get("ok") else ("failed" if thumbnail_dict else "skipped")), shorts_v1=v1_meta, publish=publish_paths)
+            summary_rows.append({"clip_id": clip.id, "category": clip.category, "status": "done", "title": clip.title, "start": format_ts(clip.start_sec), "end": format_ts(clip.end_sec), "duration_sec": round(clip.duration_sec, 3), "output_file": str(out_file), "error": "", "thumb_path": thumbnail_dict.get("thumb_path", ""), "thumb_prompt_path": thumbnail_dict.get("prompt_path", ""), "publish_path": publish_paths.get("video", "")})
             processed += 1
         except Exception as e:  # noqa: BLE001
             err = str(e)
