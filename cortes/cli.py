@@ -174,8 +174,10 @@ def _only_from_args(args: argparse.Namespace) -> str:
 
 
 def cmd_check() -> int:
+    from .utils.deps import check_optional
     statuses = check_all()
-    print("Dependências:")
+    optional = check_optional()
+    print("Depend?ncias (obrigat?rias):")
     ok = True
     for s in statuses:
         mark = "OK" if s.ok else "FALTA"
@@ -186,11 +188,19 @@ def cmd_check() -> int:
             print(f"       {ver}")
         if not s.ok:
             ok = False
+    print("\nDepend?ncias (motores opcionais):")
+    for s in optional:
+        mark = "OK" if s.ok else "OFF"
+        loc = s.path or "-"
+        ver = s.version or s.error
+        print(f"- [{mark}] {s.name}: {loc}")
+        if ver:
+            print(f"       {ver}")
     if not ok:
         print("\nDica: instale ffmpeg/ffprobe e yt-dlp e garanta que estejam no PATH.")
         print("Ex.: pip install -r requirements.txt (para yt-dlp via Python)")
         return 1
-    print("\nTudo pronto.")
+    print("\nTudo pronto (obrigat?rios).")
     return 0
 
 

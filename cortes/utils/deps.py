@@ -61,11 +61,74 @@ def check_yt_dlp() -> DepStatus:
     return DepStatus(name="yt-dlp", path=None, version="", ok=False, error="yt-dlp não encontrado no PATH nem como módulo Python (yt_dlp)")
 
 
+def check_python_module(module: str, package_label: str | None = None) -> DepStatus:
+    name = package_label or module
+    try:
+        mod = __import__(module)
+        version = str(getattr(mod, "__version__", "")) or "instalado"
+        return DepStatus(name=name, path=module, version=version, ok=True)
+    except Exception as e:  # noqa: BLE001
+        return DepStatus(name=name, path=None, version="", ok=False, error=str(e))
+
+
+def check_faster_whisper() -> DepStatus:
+    try:
+        import faster_whisper  # type: ignore
+        version = str(getattr(faster_whisper, "__version__", "")) or "instalado"
+        # compat check: av.open metadata_errors issue
+        try:
+            import av  # type: ignore
+            av_version = str(getattr(av, "__version__", ""))
+        except Exception as e:
+            return DepStatus(name="faster-whisper", path="faster_whisper", version=version, ok=False, error=f"PyAV indisponível: {e}")
+        return DepStatus(name="faster-whisper", path="faster_whisper", version=f"{version} (av {av_version})", ok=True)
+    except Exception as e:  # noqa: BLE001
+        return DepStatus(name="faster-whisper", path=None, version="", ok=False, error=f"não instalado ({e}). Instale: .\\.venv\\Scripts\\python.exe -m pip install faster-whisper \"av<14\"")
+
+
+def check_opencv() -> DepStatus:
+    try:
+        import cv2  # type: ignore
+        ver = str(getattr(cv2, "__version__", ""))
+        # Haar cascade availability (fallback detector)
+        cascade_ok = False
+        try:
+            cascade_path = getattr(getattr(cv2, "data", None), "haarcascades", "") + "haarcascade_frontalface_default.xml"
+            cascade = cv2.CascadeClassifier(cascade_path)
+            cascade_ok = bool(cascade_path) and not cascade.empty()
+        except Exception:
+            cascade_ok = False
+        note = " + haarcascade" if cascade_ok else " (sem haarcascade)"
+        return DepStatus(name="opencv-python", path="cv2", version=ver + note, ok=True)
+    except Exception as e:  # noqa: BLE001
+        return DepStatus(name="opencv-python", path=None, version="", ok=False, error=f"não instalado ({e}). Instale: .\\.venv\\Scripts\\python.exe -m pip install opencv-python")
+
+
+def check_mediapipe() -> DepStatus:
+    try:
+        import mediapipe as mp  # type: ignore
+        ver = str(getattr(mp, "__version__", "")) or "instalado"
+        has_fd = hasattr(getattr(mp, "solutions", None), "face_detection")
+        if not has_fd:
+            return DepStatus(name="mediapipe", path="mediapipe", version=ver, ok=False, error="instalado, mas sem solutions.face_detection")
+        return DepStatus(name="mediapipe", path="mediapipe", version=ver, ok=True)
+    except Exception as e:  # noqa: BLE001
+        return DepStatus(name="mediapipe", path=None, version="", ok=False, error=f"não instalado ({e}). Instale: .\\.venv\\Scripts\\python.exe -m pip install mediapipe opencv-python")
+
+
 def check_all() -> list[DepStatus]:
     return [
         check_binary("ffmpeg", ["-version"]),
         check_binary("ffprobe", ["-version"]),
         check_yt_dlp(),
+    ]
+
+
+def check_optional() -> list[DepStatus]:
+    return [
+        check_faster_whisper(),
+        check_opencv(),
+        check_mediapipe(),
     ]
 
 

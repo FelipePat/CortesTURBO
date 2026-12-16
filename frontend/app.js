@@ -211,6 +211,7 @@
     polling = true;
     try {
       const data = await api('/api/jobs/' + encodeURIComponent(jobId));
+      if (data && data.manifest) manifest = data.manifest;
       if (Array.isArray(data.clips)) renderClips(data.clips);
       const total = Number(data.total) || 0;
       const processed = Number(data.processed) || 0;

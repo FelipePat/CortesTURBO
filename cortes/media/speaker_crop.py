@@ -48,6 +48,10 @@ def _detect_faces_mediapipe(video_path: Path, sample_fps: float, start_sec: floa
         import mediapipe as mp  # type: ignore
     except Exception:
         return []
+    # mediapipe 1.4+ removeu a API antiga mp.solutions; fallback para OpenCV
+    mp_fd = getattr(getattr(mp, "solutions", None), "face_detection", None)
+    if mp_fd is None:
+        return []
 
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
@@ -59,7 +63,6 @@ def _detect_faces_mediapipe(video_path: Path, sample_fps: float, start_sec: floa
     if start_sec > 0:
         cap.set(cv2.CAP_PROP_POS_MSEC, start_sec * 1000.0)
 
-    mp_fd = mp.solutions.face_detection
     with mp_fd.FaceDetection(model_selection=1, min_detection_confidence=0.5) as fd:
         idx = 0
         while True:

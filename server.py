@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from cortes.config import RenderConfig
 from cortes.models import VideoJob
 from cortes.pipeline.runner import JobError, run_job
-from cortes.utils.deps import check_all, missing_required
+from cortes.utils.deps import check_all, check_optional, missing_required
 
 ROOT = Path(__file__).resolve().parent
 FRONTEND_DIR = ROOT / "frontend"
@@ -418,6 +418,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/check":
             statuses = check_all()
+            optional = check_optional()
             missing = [s.name for s in missing_required(statuses)]
             by = {s.name: s.ok for s in statuses}
             return _json_response(self, 200, {
@@ -425,6 +426,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ffprobe": bool(by.get("ffprobe")),
                 "ytdlp": bool(by.get("yt-dlp")),
                 "missing": missing,
+                "optional": [{"name": s.name, "ok": s.ok, "version": s.version, "error": s.error} for s in optional],
             })
 
         if path == "/api/bgm":

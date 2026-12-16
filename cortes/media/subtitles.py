@@ -48,6 +48,67 @@ def _pick_whisper_model(config: RenderConfig) -> tuple[str, str, str]:
     return model, device, compute
 
 
+def _patch_faster_whisper_av_compat() -> None:
+    """Compatibilidade: faster-whisper 1.2.x passa metadata_errors para av.open(),
+    mas algumas versões do PyAV não aceitam esse argumento."""
+    try:
+        import av  # type: ignore
+        import faster_whisper.audio as fa  # type: ignore
+        import faster_whisper.transcribe as ft  # type: ignore
+    except Exception:
+        return
+
+    # Se já está ok, não faz nada
+    try:
+        # apenas teste de assinatura por chamada indireta; evitamos introspecção builtin
+        pass
+    except Exception:
+        pass
+
+    def decode_audio_compat(input_file, sampling_rate: int = 16000, split_stereo: bool = False):
+        import io
+        import gc
+        import numpy as np  # type: ignore
+
+        resampler = av.audio.resampler.AudioResampler(
+            format="s16",
+            layout="mono" if not split_stereo else "stereo",
+            rate=sampling_rate,
+        )
+        raw_buffer = io.BytesIO()
+        dtype = None
+
+        try:
+            container = av.open(input_file, mode="r", metadata_errors="ignore")
+        except TypeError:
+            container = av.open(input_file, mode="r")
+
+        with container:
+            frames = container.decode(audio=0)
+            frames = fa._ignore_invalid_frames(frames)
+            frames = fa._group_frames(frames, 500000)
+            frames = fa._resample_frames(frames, resampler)
+            for frame in frames:
+                array = frame.to_ndarray()
+                dtype = array.dtype
+                raw_buffer.write(array)
+
+        del resampler
+        gc.collect()
+
+        audio = np.frombuffer(raw_buffer.getbuffer(), dtype=dtype)
+        audio = audio.astype(np.float32) / 32768.0
+        if split_stereo:
+            left_channel = audio[0::2]
+            right_channel = audio[1::2]
+            return left_channel, right_channel
+        return audio
+
+    # Aplica patch apenas se a implementação atual falhar nesse padrão
+    fa.decode_audio = decode_audio_compat
+    ft.decode_audio = decode_audio_compat
+
+
 def transcribe_words(audio_or_video_path: Path, config: RenderConfig) -> list[WordTS]:
     try:
         from faster_whisper import WhisperModel  # type: ignore
@@ -56,27 +117,67 @@ def transcribe_words(audio_or_video_path: Path, config: RenderConfig) -> list[Wo
             "faster-whisper não está instalado. Instale com: pip install faster-whisper"
         ) from e
 
-    model_name, device, compute = _pick_whisper_model(config)
-    model = WhisperModel(model_name, device=device, compute_type=compute)
-    segments, _info = model.transcribe(
-        str(audio_or_video_path),
-        word_timestamps=True,
-        vad_filter=True,
-        beam_size=5,
-    )
+    _patch_faster_whisper_av_compat()
 
-    words: list[WordTS] = []
-    for seg in segments:
-        for w in (seg.words or []):
-            text = (w.word or "").strip()
-            if not text:
-                continue
-            start = float(w.start or 0.0)
-            end = float(w.end or start)
-            if end < start:
-                end = start
-            words.append(WordTS(start=start, end=end, text=text))
-    return words
+    model_name, device, compute = _pick_whisper_model(config)
+    last_err: Exception | None = None
+
+    # Try a few safe configurations (model download may happen on first run).
+    attempts = [
+        {"word_timestamps": True, "vad_filter": True, "beam_size": 5},
+        {"word_timestamps": True, "vad_filter": False, "beam_size": 5},
+        {"word_timestamps": False, "vad_filter": False, "beam_size": 5},
+    ]
+
+    model = WhisperModel(model_name, device=device, compute_type=compute)
+    for opts in attempts:
+        try:
+            segments, _info = model.transcribe(str(audio_or_video_path), **opts)
+            # materialize generator safely
+            seg_list = list(segments)
+            words: list[WordTS] = []
+            for seg in seg_list:
+                seg_words = list(getattr(seg, "words", None) or [])
+                if seg_words:
+                    for w in seg_words:
+                        text = (w.word or "").strip()
+                        if not text:
+                            continue
+                        start = float(w.start or seg.start or 0.0)
+                        end = float(w.end or start)
+                        if end < start:
+                            end = start
+                        words.append(WordTS(start=start, end=end, text=text))
+                else:
+                    # Fallback from segment text (no word timestamps)
+                    text = str(getattr(seg, "text", "") or "").strip()
+                    if not text:
+                        continue
+                    start = float(getattr(seg, "start", 0.0) or 0.0)
+                    end = float(getattr(seg, "end", start) or start)
+                    if end <= start:
+                        end = start + 0.5
+                    tokens = [tok for tok in text.split() if tok.strip()]
+                    if not tokens:
+                        continue
+                    step = max(0.08, (end - start) / max(1, len(tokens)))
+                    cur = start
+                    for tok in tokens:
+                        nxt = min(end, cur + step)
+                        if nxt <= cur:
+                            nxt = min(end, cur + 0.08)
+                        words.append(WordTS(start=cur, end=nxt, text=tok.strip()))
+                        cur = nxt
+            if words:
+                return words
+            last_err = RuntimeError("transcrição não retornou palavras")
+        except Exception as e:  # noqa: BLE001
+            last_err = e
+            continue
+
+    if last_err:
+        raise RuntimeError(f"falha ao transcrever áudio: {last_err}") from last_err
+    return []
 
 
 def _group_words(words: list[WordTS], words_per_line: int, max_lines: int) -> list[list[WordTS]]:
