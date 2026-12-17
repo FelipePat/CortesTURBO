@@ -220,6 +220,16 @@ def _smooth_centers(samples: list[FaceSample], duration: float, config: RenderCo
     return points
 
 
+def _escape_ffmpeg_expr(expr: str) -> str:
+    """Escape commas for ffmpeg filtergraph option parsing.
+
+    Commas separate filter options in ffmpeg, so expression-level commas
+    (e.g. if/lt args) must be escaped as \\,. We pass args via argv (no shell),
+    so a single backslash escape is sufficient.
+    """
+    return expr.replace(",", "\\,")
+
+
 def build_crop_x_expression(points: list[tuple[float, float]], default_x: float) -> str:
     if not points:
         return f"{default_x:.2f}"
@@ -237,7 +247,7 @@ def build_crop_x_expression(points: list[tuple[float, float]], default_x: float)
         expr = f"if(lt(t,{t1:.3f}),{seg},{expr})"
     # for t before first point
     expr = f"if(lt(t,{points[0][0]:.3f}),{points[0][1]:.2f},{expr})"
-    return expr
+    return _escape_ffmpeg_expr(expr)
 
 
 def plan_smart_crop(video_path: Path, config: RenderConfig, start_sec: float = 0.0, duration_sec: float = 0.0) -> dict[str, Any]:
@@ -303,6 +313,19 @@ def plan_smart_crop(video_path: Path, config: RenderConfig, start_sec: float = 0
     if norm_points and norm_points[-1][0] < dur:
         norm_points.append((round(dur, 3), norm_points[-1][1]))
 
+    # Downsample to keep ffmpeg expression small/stable (nested ifs grow quickly).
+    max_points = 24
+    if len(norm_points) > max_points:
+        keep: list[tuple[float, float]] = []
+        last_idx = len(norm_points) - 1
+        for i in range(max_points):
+            idx = round(i * last_idx / (max_points - 1))
+            keep.append(norm_points[idx])
+        # ensure last point preserved
+        if keep[-1][0] != norm_points[-1][0]:
+            keep[-1] = norm_points[-1]
+        norm_points = keep
+
     # Piecewise linear x expression in scaled output space: x = (in_w-out_w)*norm(t)
     expr = f"((in_w-out_w)*{norm_points[-1][1]:.4f})"
     for i in range(len(norm_points) - 2, -1, -1):
@@ -314,6 +337,7 @@ def plan_smart_crop(video_path: Path, config: RenderConfig, start_sec: float = 0
         seg = f"((in_w-out_w)*{seg_norm})"
         expr = f"if(lt(t,{t1:.3f}),{seg},{expr})"
     expr = f"if(lt(t,{norm_points[0][0]:.3f}),((in_w-out_w)*{norm_points[0][1]:.4f}),{expr})"
+    expr = _escape_ffmpeg_expr(expr)
 
     return {
         "ok": True,

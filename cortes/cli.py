@@ -138,13 +138,17 @@ def _config_from_args(args: argparse.Namespace) -> RenderConfig:
 
     bgm = str(getattr(args, "bgm", "") or "").strip()
     if bgm:
-        cfg.bgm_enabled = True
-        if bgm.lower() == "random":
-            cfg.bgm_mode = "random"
+        if bgm.lower() in {"off", "none", "disabled", "false", "0"}:
+            cfg.bgm_enabled = False
             cfg.bgm_track = ""
         else:
-            cfg.bgm_mode = "fixed"
-            cfg.bgm_track = bgm
+            cfg.bgm_enabled = True
+            if bgm.lower() == "random":
+                cfg.bgm_mode = "random"
+                cfg.bgm_track = ""
+            else:
+                cfg.bgm_mode = "fixed"
+                cfg.bgm_track = bgm
     if getattr(args, "no_bgm", False):
         cfg.bgm_enabled = False
     if hasattr(args, "bgm_dir"):

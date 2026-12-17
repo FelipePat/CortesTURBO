@@ -82,7 +82,9 @@ def build_cut_command(
 
     cmd += ["-t", f"{duration_sec:.3f}"]
 
-    if config.mode == "fast" and not has_bgm and not subtitles_ass_path and not crop_x_expr:
+    # Fast stream-copy only makes sense for long clips with no filters.
+    # Shorts always need at least scale+crop (and possibly bgm/subs/smart crop).
+    if config.mode == "fast" and kind != "short" and not has_bgm and not subtitles_ass_path and not crop_x_expr:
         cmd += ["-map", "0:v:0"]
         if has_audio:
             cmd += ["-map", "0:a:0?"]

@@ -1,27 +1,36 @@
-# CortesTURBO (v0.1)
+# CortesTURBO (v0.5b)
 
-Automação local em **Python** para transformar um vídeo longo do YouTube em:
-- **Cortes longos (16:9)** com qualidade alta e proporção original preservada
-- **Shorts (9:16, 1080x1920)** com crop central/ajustável
-- **Thumbnail por corte** (frame-base PNG + `thumb_prompt.txt` pronto para colar no Gemini)
+Ferramenta local (Windows + Python + FFmpeg) para transformar um v?deo longo do YouTube em:
+- **Cortes longos (16:9)** com qualidade alta e propor??o original preservada
+- **Shorts (9:16, 1080x1920)** com crop central/autom?tico (smart crop)
+- **Legendas karaok?** (opcional, Whisper local)
+- **Thumbnail + prompt** por corte (pronto para usar no Gemini)
 
-A ideia do fluxo:
-1. Você informa a **URL do YouTube**.
-2. Você cola a resposta do **Ask Gemini** (texto livre) com os melhores momentos.
-3. O sistema faz o parsing dos trechos, baixa a fonte (1x), corta/renderiza com FFmpeg e gera arquivos auxiliares (metadados, manifest, resumo, thumbnail e prompt).
+> Tudo roda no seu PC. Sem API paga no pipeline.
 
-> Tudo roda localmente. Não usa API paga no pipeline.
+![Tela do CortesTURBO v0.5b](docs/tela-topo-v0.5b.jpg)
+
+![Tela completa do CortesTURBO v0.5b](docs/tela-completa-v0.5b.jpg)
 
 ---
 
-## 1) Pré-requisitos (Windows)
+## O que h? de novo na v0.5b
 
-Instale/tenha no PATH:
+- Corre??o do **smart crop** nos Shorts (express?o do FFmpeg escapada e simplificada) ? resolve falha de renderiza??o dos shorts.
+- Modo `fast` n?o usa `copy` em shorts (preserva 9:16).
+- `bgm=off/none/false/0` agora desativa BGM corretamente (CLI/UI).
+- Vers?o marcada como **v0.5b** (refer?ncia para rollback).
+
+---
+
+## 1) Pr?-requisitos (Windows)
+
+Instale e deixe no PATH:
 - **Python 3.11+**
 - **FFmpeg** (inclui `ffmpeg` e `ffprobe`)
 - **yt-dlp** (pode ser instalado via `pip` no venv)
 
-Verificação rápida (PowerShell):
+Verifica??o r?pida (PowerShell):
 ```powershell
 python --version
 ffmpeg -version
@@ -29,275 +38,238 @@ ffprobe -version
 yt-dlp --version
 ```
 
-> Se `yt-dlp` não estiver no PATH, você ainda pode instalar pelo `requirements.txt` dentro do venv.
-
 ---
 
-## 2) Instalação (passo a passo)
+## 2) Instala??o
 
-### 2.1 Clonar o projeto
 ```powershell
 git clone https://github.com/FelipePat/CortesTURBO.git
 cd CortesTURBO
-```
 
-### 2.2 Criar e ativar o venv
-```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-```
 
-### 2.3 Instalar dependências Python
-```powershell
 python -m pip install --upgrade pip
 pip install -r requirements.txt
+
+python -m cortes check
 ```
 
-### 2.4 Checar dependências do sistema
+O comando `check` mostra se `ffmpeg`, `ffprobe` e `yt-dlp` foram encontrados.
+
+---
+
+## 3) Como usar (passo a passo) ? UI local
+
+### Passo A ? Abrir o programa
+
+```powershell
+cd C:\Users\SEU_USUARIO\cortesgamerturbo
+.\.venv\Scripts\Activate.ps1
+python server.py
+```
+
+Abra no navegador: **http://127.0.0.1:8000**
+
+> Deixe o terminal do `python server.py` aberto enquanto estiver processando. Fechar o terminal interrompe o job.
+
+### Passo B ? Gerar os cortes no Gemini
+
+1. Na se??o **01 NOVO CORTE**, clique em **Copiar prompt**.
+2. Cole o prompt no **Ask Gemini** do v?deo no YouTube.
+3. Copie a resposta do Gemini.
+4. Cole a resposta no campo **Prompt / Resposta do Gemini**.
+
+### Passo C ? Configurar e validar
+
+1. Cole a **URL do YouTube** (ou informe um arquivo local).
+2. Ajuste as op??es (se??o **02 OP??ES**).
+3. Clique em **Validar cortes** para conferir a fila.
+4. Clique em **Processar cortes** para iniciar.
+
+### Passo D ? Acompanhar e baixar
+
+- Acompanhe na se??o **03 FILA / PROGRESSO**.
+- Os resultados aparecem na se??o **04 RESULTADO** (assistir, baixar MP4, copiar prompt da thumbnail, abrir pasta, apagar).
+- Arquivos finais para publicar ficam em: `output\<video>\_publicar\short\` e `output\<video>\_publicar\long\`.
+
+---
+
+## 4) Manual da interface (cada bot?o/?cone)
+
+### Topo
+- **DEPEND?NCIAS (ffmpeg / ffprobe / yt-dlp)**: mostra se cada ferramenta est? instalada (`OK` ou `FALTA`).
+- **Verificar conex?o**: testa novamente as depend?ncias no seu PC.
+
+### 01 ? NOVO CORTE
+- **URL do YouTube**: link do v?deo (watch/shorts/youtu.be). Pode ficar vazio se usar arquivo local.
+- **Arquivo local (opcional)**: caminho completo de um v?deo no seu PC (ex.: `C:\Videos\video.mp4`). Use quando n?o quiser baixar do YouTube.
+- **Copiar prompt**: copia o prompt pronto para colar no Ask Gemini do YouTube.
+- **Restaurar prompt**: volta o prompt padr?o no campo de texto.
+- **Prompt / Resposta do Gemini** *(obrigat?rio)*: cole aqui a resposta do Gemini com os cortes.
+
+### 02 ? OP??ES
+- **Gerar**:
+  - `Todos`: gera longs + shorts.
+  - `S? longs`: gera apenas cortes 16:9.
+  - `S? shorts`: gera apenas cortes 9:16.
+- **Modo de corte**:
+  - `accurate`: mais preciso (re-encode). Recomendado.
+  - `fast`: mais r?pido (copy quando poss?vel). *Para shorts, o corte visual 9:16 sempre ? renderizado.*
+- **Margem antes (s)**: segundos extras antes do in?cio do corte (padr?o 1.5).
+- **Margem depois (s)**: segundos extras depois do fim do corte (padr?o 2.5).
+- **Crop do Short**: enquadramento do 9:16.
+  - `center`: centralizado.
+  - `left` / `right`: desloca o corte.
+  - `custom`: usa a posi??o X.
+  - `smart`: enquadramento inteligente (tenta acompanhar o rosto/falante).
+- **Posi??o X (custom)**: posi??o horizontal do crop (0 = esquerda, 1000 = direita; usado no modo `custom`).
+- **M?sica de fundo (BGM)**:
+  - `Desligado`: sem m?sica.
+  - `random`: escolhe uma m?sica da pasta `assets/musicas/`.
+  - `Nome do arquivo`: usa o arquivo informado.
+- **Arquivo em assets/musicas/**: nome do arquivo de m?sica (quando BGM = Nome do arquivo).
+- **Smart crop**: liga o enquadramento inteligente nos shorts (acompanha rosto/falante quando detectado).
+- **Legendas karaok?**: gera legenda autom?tica local (Whisper/faster-whisper) e queima no short.
+- **Modelo de legenda**: `auto`, `small` ou `medium` (maior = mais pesado/lento, pode ficar melhor).
+
+### Bot?es de a??o (barra inferior da se??o 02)
+- **Cancelar job**: cancela o processamento em andamento.
+- **Validar cortes**: faz o parse (n?o renderiza) e mostra a fila para confer?ncia.
+- **Processar cortes**: inicia o processamento (download/fonte + render + thumbnails).
+
+### 03 ? FILA / PROGRESSO
+- **Tabela da fila**: t?tulo, in?cio/fim, dura??o, tipo e status de cada corte.
+- **Barra de progresso**: progresso geral do job.
+- **Retomar job**: continua um job anterior (usa o manifest do job atual).
+- **Regerar thumbnails**: refaz thumbnails/prompts dos clipes j? renderizados.
+
+### 04 ? RESULTADO
+Para cada corte pronto:
+- **Player de v?deo**: pr?via do clipe.
+- **Baixar MP4**: baixa o arquivo do corte.
+- **Ver thumbnail**: abre a thumbnail gerada.
+- **Copiar prompt**: copia o prompt da thumbnail.
+- **Copiar caminho**: copia o caminho do arquivo no disco.
+- **Abrir pasta**: abre a pasta no Explorer.
+- **Apagar**: remove os arquivos do corte do disco (com confirma??o).
+
+### 05 ? LOTE
+- ?rea reservada para processamento em lote (`queue.json`) ? **em breve** na UI.
+
+---
+
+## 5) Como usar (CLI / PowerShell)
+
+### Checar depend?ncias
 ```powershell
 python -m cortes check
 ```
 
-O comando mostra se `ffmpeg`, `ffprobe` e `yt-dlp` foram encontrados.
+### Validar o parse (dry-run, sem render)
+```powershell
+python -m cortes parse --url "https://www.youtube.com/watch?v=VIDEO_ID" --gemini ".\jobs\meu_video.txt"
+```
+
+### Processar (renderizar)
+```powershell
+python -m cortes run --url "https://www.youtube.com/watch?v=VIDEO_ID" --gemini ".\jobs\meu_video.txt"
+```
+
+### S? shorts (com smart crop)
+```powershell
+python -m cortes run --url "https://www.youtube.com/watch?v=VIDEO_ID" --gemini ".\jobs\meu_video.txt" --only-shorts --short-crop smart
+```
+
+### S? shorts com legenda karaok?
+```powershell
+python -m cortes run --url "https://www.youtube.com/watch?v=VIDEO_ID" --gemini ".\jobs\meu_video.txt" --only-shorts --smart-crop --subs --subs-model auto
+```
+
+### Usar v?deo local (sem baixar)
+```powershell
+python -m cortes run --source-file "C:\Videos\meu-video.mp4" --gemini ".\jobs\meu_video.txt" --only-shorts --dry-run
+```
+
+### Retomar um job interrompido
+```powershell
+python -m cortes resume --manifest "output\<pasta_do_job>\manifest.json"
+```
+
+### Regerar thumbnails
+```powershell
+python -m cortes thumbs --manifest "output\<pasta_do_job>\manifest.json"
+```
 
 ---
 
-## 3) Preparar a entrada (Gemini)
+## 6) Formato do texto do Gemini
 
-Crie um arquivo `.txt` (ex.: `jobs/meu_video.txt`) e cole a resposta do Ask Gemini com os cortes.
+O parser aceita formatos flex?veis (timestamps `MM:SS` ou `HH:MM:SS`, `-` ou `at?`, campos como `T?tulo/Gancho/Hook/Contexto`).
 
-### Formatos aceitos (parser resiliente)
-O parser aceita variações comuns, por exemplo:
-- `00:03:12 - 00:05:45`
-- `12:40 até 15:10`
-- `MM:SS` ou `HH:MM:SS`
-- Seções como `Cortes longos` / `Shorts`
-- Campos como `Título:`, `Gancho:`/`Hook:`, `Contexto:`
-- Listas numeradas, bullets e linhas com `|`
-
-### Exemplo
+Exemplo:
 ```txt
 ## Cortes longos (16:9)
-1. Título: O bug que derrubou o servidor
+1. T?tulo: O bug que derrubou o servidor
    Tempo: 00:03:12 - 00:05:45
-   Gancho: Um deploy parecia normal, até tudo apagar.
+   Gancho: Um deploy parecia normal, at? tudo apagar.
    Contexto: Explica a causa raiz e o impacto.
 
 ## Shorts (9:16)
-- Título: O momento exato da falha
+- T?tulo: O momento exato da falha
   Tempo: 03:58 - 04:25
   Hook: O segundo em que tudo quebrou.
 ```
 
 ---
 
-## 4) Rodar (passo a passo)
-
-### Passo A — Validar o parsing (recomendado)
-Não renderiza vídeo; só interpreta o texto e mostra o plano de cortes.
-```powershell
-python -m cortes parse --url "https://www.youtube.com/watch?v=VIDEO_ID" --gemini ".\jobs\meu_video.txt"
-```
-
-Isso gera (na pasta `output/.../input/`):
-- `gemini_raw.txt`
-- `parsed_clips.json`
-
-### Passo B — Processar os cortes
-```powershell
-python -m cortes run --url "https://www.youtube.com/watch?v=VIDEO_ID" --gemini ".\jobs\meu_video.txt"
-```
-
-O que acontece:
-- baixa a fonte do YouTube (uma vez)
-- valida os intervalos
-- aplica margem de segurança (padrão: 1.5s antes / 2.5s depois)
-- renderiza longos (16:9) e shorts (9:16)
-- gera metadados + thumbnail + prompt por corte
-
-### Passo C — (Opcional) Reprocessar só thumbnails
-Sem re-renderizar os vídeos:
-```powershell
-python -m cortes thumbs --manifest ".\output\<PASTA_DO_VIDEO>\manifest.json"
-```
-
----
-
-## 5) Opções úteis (CLI)
-
-### Cortes
-- `--margin-before 1.5` / `--margin-after 2.5` (margem de segurança)
-- `--only-longs` ou `--only-shorts`
-- `--mode accurate|fast`
-  - `accurate` (padrão): re-encode preciso e áudio sincronizado
-  - `fast`: cópia de stream (mais rápido, pode ser menos preciso)
-- `--source-file "C:\videos\fonte.mp4"` (usa arquivo local, sem baixar)
-- `--dry-run` (não renderiza)
-- `--force` (refaz mesmo se já concluído)
-
-### Shorts (9:16)
-- `--short-crop center|left|right|custom`
-- `--crop-x 0.5` (usado com `custom`; 0.0=esquerda, 1.0=direita)
-
-### Thumbnails
-- `--no-thumbs` (desliga thumbnail/prompt)
-- `--thumb-candidates 3` (quantidade de frames candidatos)
-- `--thumb-offset 1.0` (segundo inicial dentro do clipe)
-- `--thumb-step 2.0` (intervalo entre candidatos)
-
-Exemplo (short com crop custom):
-```powershell
-python -m cortes run --url "https://www.youtube.com/watch?v=VIDEO_ID" --gemini ".\jobs\meu_video.txt" --only-shorts --short-crop custom --crop-x 0.35
-```
-
----
-
-## 6) Lote (vários vídeos)
-
-Crie uma fila JSON (ex.: `jobs/queue.json`):
-```json
-{
-  "jobs": [
-    {
-      "url": "https://www.youtube.com/watch?v=VIDEO_ID",
-      "gemini": "jobs/meu_video.txt",
-      "only": "all",
-      "margin_before": 1.5,
-      "margin_after": 2.5,
-      "mode": "accurate",
-      "short_crop": "center"
-    }
-  ]
-}
-```
-
-Rodar:
-```powershell
-python -m cortes batch --queue ".\jobs\queue.json"
-```
-
----
-
-## 7) Estrutura de saída
-
-Cada vídeo gera uma pasta em `output/`:
+## 7) Estrutura de sa?da
 
 ```text
 output/
-  <video_id>_<titulo>/
-    source/                 # vídeo fonte baixado + info
-    input/                  # gemini_raw.txt + parsed_clips.json
-    manifest.json           # checkpoint/retomada
+  <video_id>_<slug>/
+    source/                  # v?deo baixado (quando aplic?vel)
+    input/
+      gemini_raw.txt
+      parsed_clips.json
+    long/
+    shorts/
+    _publicar/
+      long/
+      short/
     logs/
     exports/
       summary.csv
-    long/
-      001_<slug>/
-        clip.mp4
-        metadata.json
-        metadata.txt
-        thumb_base.png
-        thumb_prompt.txt
-    shorts/
-      001_<slug>/
-        clip.mp4
-        metadata.json
-        metadata.txt
-        thumb_base.png
-        thumb_prompt.txt
+    manifest.json
 ```
 
-### O que o `thumb_prompt.txt` faz
-- Já vem preenchido com tipo/formato, título, gancho e contexto
-- Instrui o Gemini a usar a **imagem anexada** (`thumb_base.png`) como referência fiel de rosto/expressão/cenário real
-- Pede thumbnail de alto contraste, recorte limpo e espaço para texto curto (2–4 palavras)
-- Formato alvo:
-  - Longo: **16:9 (1280x720)**
-  - Short: **9:16 (1080x1920)**
+Cada corte tamb?m gera `metadata.json`, `thumb_base.png` e `thumb_prompt.txt`.
 
 ---
 
-## 8) Retomada / reprocessamento
+## 8) Dicas e solu??o de problemas
 
-Se o processo parar no meio, use:
-```powershell
-python -m cortes resume --manifest ".\output\<PASTA_DO_VIDEO>\manifest.json"
-```
-
-Comportamento:
-- pula clipes já concluídos (`done`) com arquivo válido
-- salva render em arquivo temporário e só promove no final
-- pode gerar thumbnail pendente sem re-renderizar o clipe
+- **O job ?s? fez 2 cortes? / parou no meio**: normalmente o terminal/servidor foi fechado ou o job foi cancelado. Use `resume` com o `manifest.json` do job.
+- **Short falhou com smart crop**: na v0.5b isso foi corrigido. Atualize o c?digo e rode `resume --retry-failed`.
+- **Sem BGM**: use `--no-bgm` (CLI) ou deixe BGM em `Desligado`.
+- **Legenda n?o gerada**: verifique se `faster-whisper` est? instalado no venv e se o modelo consegue ser baixado na primeira execu??o.
+- **Depend?ncia faltando**: rode `python -m cortes check` e instale o item marcado como `FALTA`.
 
 ---
 
-## 9) Problemas comuns
+## 9) Vers?o / rollback
 
-- **`yt-dlp` não encontrado**: instale no venv (`pip install -r requirements.txt`) ou adicione ao PATH.
-- **FFmpeg não encontrado**: instale FFmpeg e garanta `ffmpeg`/`ffprobe` no PATH.
-- **Download falha**: tente atualizar `yt-dlp`, verifique a URL, ou use `--source-file` com um vídeo local.
-- **Corte pegou fala no meio**: aumente `--margin-after` (ex.: 3.0 ou 4.0).
-- **Short cortou a pessoa errada/lado errado**: use `--short-crop left/right/custom --crop-x ...`.
-- **Texto do Gemini veio fora do padrão**: rode `parse`, revise `parsed_clips.json` e ajuste o texto.
+- Vers?o atual: **v0.5b**
+- Para marcar rollback no Git (tag):
+  ```powershell
+  git tag -a v0.5b -m "CortesTURBO v0.5b"
+  git push origin v0.5b
+  ```
 
 ---
 
-## 10) Novidades v0.1 (Shorts)
+## Limita??es (MVP)
 
-Recursos opcionais (desligados por padrão, 100% locais/gratuitos):
-
-- **Smart crop (foco em rosto/falante)**: `--smart-crop` (ou `--short-crop smart`)
-  - detecta rostos por amostragem (MediaPipe ou OpenCV, se instalados), suaviza trajetória (EMA/deadzone) e aplica crop dinâmico 9:16.
-  - fallback automático para crop central se dependência/rosto não estiver disponível.
-- **BGM com auto-ducking**: `--bgm random` (ou nome do arquivo em `assets/musicas/`)
-  - faz loop/fade e abaixa música quando há voz (sidechaincompress).
-  - use `--bgm-dir` e `--bgm-volume-db` para ajustar.
-- **Legendas karaokê (palavra por palavra)**: `--subs --subs-model auto|small|medium`
-  - usa `faster-whisper` local (se instalado), gera `captions.ass` e queima no Short.
-  - fallback seguro: se falhar, mantém vídeo sem legenda.
-
-Exemplo completo (Shorts):
-```powershell
-python -m cortes run --url "URL" --gemini "jobs\meu_video.txt" --only-shorts --smart-crop --bgm random --subs --subs-model small
-```
-
-Dependências opcionais para v0.1:
-```powershell
-pip install opencv-python mediapipe faster-whisper
-```
-
-## 11) Status da versão
-
-**v0.1 (atual):**
-- tudo do v0
-- smart crop (MVP com fallback)
-- BGM local + auto-ducking
-- legendas karaokê ASS (faster-whisper local, opcional)
-
-**Próximas melhorias (v0.2+):**
-- active speaker mais robusto (lip-sync + diarização de falante)
-- split-screen automático para podcast
-- ajuste de bordas por silêncio/VAD
-- presets de estilo de legenda e templates de config.yaml completo
-
-## 12) Rodar com o front-end local
-
-Servidor local (somente localhost, sem dependências extras):
-
-```powershell
-python server.py
-```
-
-Depois abra: `http://127.0.0.1:8000`
-
-Endpoints:
-- `GET /` — serve `frontend/index.html` (se existir) ou status JSON
-- `GET /api/check` — verifica ffmpeg/ffprobe/yt-dlp
-- `GET /api/bgm` — lista músicas em `assets/musicas/`
-- `POST /api/parse` — dry-run do parsing (não baixa/não renderiza)
-- `POST /api/run` — inicia job de render (retorna `job_id`)
-- `GET /api/jobs/{job_id}` — status do job
-- `GET /api/jobs/{job_id}/files` — arquivos gerados do job
-- `GET /output/...` — serve arquivos de saída (mp4/png/json/txt/csv)
-- `POST /api/resume` — retoma por `manifest.json`
-- `POST /api/thumbs` — gera/regenera thumbnails por `manifest.json`
+- Heur?sticas simples (sem detec??o autom?tica de highlights).
+- Sem upload autom?tico para YouTube/TikTok.
+- Sem diariza??o real de locutor (smart crop usa detec??o visual de rosto/falante).

@@ -152,13 +152,17 @@ def _validate_common_payload(data: dict, *, require_gemini: bool) -> dict:
 
     bgm = str(data.get("bgm") or "").strip()
     if bgm:
-        cfg.bgm_enabled = True
-        if bgm.lower() == "random":
-            cfg.bgm_mode = "random"
+        if bgm.lower() in {"off", "none", "disabled", "false", "0", ""}:
+            cfg.bgm_enabled = False
             cfg.bgm_track = ""
         else:
-            cfg.bgm_mode = "fixed"
-            cfg.bgm_track = bgm
+            cfg.bgm_enabled = True
+            if bgm.lower() == "random":
+                cfg.bgm_mode = "random"
+                cfg.bgm_track = ""
+            else:
+                cfg.bgm_mode = "fixed"
+                cfg.bgm_track = bgm
     if bool(data.get("no_bgm")):
         cfg.bgm_enabled = False
     cfg.bgm_dir = str(data.get("bgm_dir") or cfg.bgm_dir)
@@ -376,7 +380,7 @@ def _files_for_manifest(manifest_path: Path) -> list[dict]:
     items.sort(key=lambda x: (str(x.get("category")), str(x.get("clip_id"))))
     return items
 class Handler(BaseHTTPRequestHandler):
-    server_version = "CortesTURBO/0.1"
+    server_version = "CortesTURBO/0.5b"
 
     def log_message(self, fmt: str, *args) -> None:  # quieter
         msg = fmt % args
